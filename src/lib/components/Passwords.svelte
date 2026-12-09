@@ -27,6 +27,8 @@
     import CryptoJS from "crypto-js";
     import { _ } from 'svelte-i18n';
     import { get as getI18n } from 'svelte/store';
+    import ImportConflictModal from './ImportConflictModal.svelte';
+    import { normalizeImportRow, classifyImport, pendingDecisions, buildImportPlan } from '../utils/password-import-merge.js';
 
     let masterPassword = "";
     let confirmPassword = "";
@@ -110,6 +112,11 @@
     let importProgress = 0;
     let importTotal = 0;
     let showImportProgress = false;
+    let showConflictModal = false;
+    let conflictItems = [];
+    let pendingClassification = null;
+    let pendingImportSource = '';
+    let canUndoImport = false;
     let displayCount = 50;
     let searchTimer;
     let deferredQuery = "";
@@ -1131,7 +1138,70 @@ async function handleChangeMasterPassword() {
         importAttempts = 0;
     }
 
-    async function processImportedDataAsync(data) {
+    // Incremental import: classify against decrypted local entries, ask only
+    // when something actually differs, then apply in one encrypted write.
+    async function processImportedDataAsync(data, source = 'file') {
+        const t = getI18n(_);
+        if (!Array.isArray(data) || data.length === 0) {
+            showToast({ message: t('passwords.no_import_data'), type: "warning" });
+            return;
+        }
+        const defaultCategory = t('passwords.categories.default') || 'Default';
+        const incoming = data.map((row) => normalizeImportRow(row, defaultCategory)).filter(Boolean);
+        if (incoming.length === 0) {
+            showToast({ message: t('passwords.import_empty'), type: "warning" });
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const classification = classifyImport(passwordsStore.getDecryptedPasswords(), incoming);
+        pendingClassification = classification;
+        pendingImportSource = source;
+        const pending = pendingDecisions(classification);
+        if (pending.length > 0) {
+            conflictItems = pending;
+            showConflictModal = true;
+            return;
+        }
+        finishImport({});
+    }
+
+    function finishImport(decisions) {
+        const t = getI18n(_);
+        showConflictModal = false;
+        if (!pendingClassification) return;
+        const plan = { ...buildImportPlan(pendingClassification, decisions), source: pendingImportSource };
+        pendingClassification = null;
+        conflictItems = [];
+        const result = passwordsStore.applyImportPlan(plan);
+        decryptedCache = {};
+        if (!result.success) {
+            showToast({ message: t('passwords.import_failed', { values: { error: result.error } }), type: "error" });
+            return;
+        }
+        canUndoImport = result.added + result.updated > 0;
+        showToast({
+            message: t('passwords.import_result', { values: { added: result.added, updated: result.updated, skipped: result.skipped } }),
+            type: "success",
+        });
+    }
+
+    function cancelConflictImport() {
+        showConflictModal = false;
+        pendingClassification = null;
+        conflictItems = [];
+    }
+
+    function undoImport() {
+        const t = getI18n(_);
+        if (passwordsStore.undoLastImport()) {
+            decryptedCache = {};
+            showToast({ message: t('passwords.import_undone'), type: "info" });
+        }
+        canUndoImport = false;
+    }
+
+    // Pre-0.5.31 path, kept unused for one release as a reference/rollback.
+    async function processImportedDataLegacy(data) {
         const t = getI18n(_);
         if (!Array.isArray(data) || data.length === 0) {
             showToast({ message: t('passwords.no_import_data'), type: "warning" });
@@ -1829,6 +1899,22 @@ async function handleChangeMasterPassword() {
             </div>
 </AnimatedModal>
 
+
+<ImportConflictModal
+    show={showConflictModal}
+    items={conflictItems}
+    summary={pendingClassification?.summary}
+    onConfirm={finishImport}
+    onCancel={cancelConflictImport}
+/>
+
+{#if canUndoImport && !showImportProgress}
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-slate-800 text-white text-sm px-4 py-2 rounded-lg shadow-lg">
+        <span>{$_('passwords.import_undo_hint')}</span>
+        <button class="font-bold text-purple-300 hover:text-purple-200" on:click={undoImport}>{$_('passwords.import_undo')}</button>
+        <button class="text-slate-400 hover:text-white" on:click={() => (canUndoImport = false)} aria-label="close"><i class="ph ph-x"></i></button>
+    </div>
+{/if}
 
 <AnimatedModal show={showExportModal} onClose={() => (showExportModal = false)} zIndex={50} panelClass="max-w-md password-panel p-5 md:p-6 max-h-[92vh] overflow-y-auto">
 

@@ -27,7 +27,12 @@ function snapshotNotes() {
 }
 
 beforeEach(() => {
-    globalThis.localStorage.clear();
+    // Other test files share this process and may replace or patch the global
+    // storage; install a fresh mock each time so state cannot leak in.
+    globalThis.localStorage = createStorage();
+    if (globalThis.window && globalThis.window !== globalThis) {
+        globalThis.window.localStorage = globalThis.localStorage;
+    }
     notesStore.load();
 });
 
