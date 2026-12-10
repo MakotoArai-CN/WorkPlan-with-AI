@@ -2,7 +2,9 @@
     import { _ } from 'svelte-i18n';
     import AnimatedModal from './AnimatedModal.svelte';
     import { showToast, showConfirm } from '../stores/modal.js';
+    import { invoke } from '@tauri-apps/api/core';
     import { exportBackupPackage, describeSavedLocation } from '../utils/export.js';
+    import { restoreLocalDatabase } from '../utils/local-db.js';
     import {
         backupFileName,
         collectLocalBackupPayload,
@@ -14,6 +16,7 @@
 
     export let show = false;
     export let mode = 'export';
+    export let openPath = '';
     export let onClose = () => {};
 
     let password = '';
@@ -21,8 +24,11 @@
     let busy = false;
     let error = '';
     let packageValue = null;
+    let localDatabaseBackupPath = '';
+    let allowKeyRecovery = false;
     let fileName = '';
     let fileInput;
+    let lastOpenedPath = '';
 
     $: if (show) {
         password = '';
@@ -30,7 +36,15 @@
         error = '';
         busy = false;
         packageValue = null;
+        localDatabaseBackupPath = '';
+        allowKeyRecovery = false;
         fileName = '';
+        lastOpenedPath = '';
+    }
+
+    $: if (show && openPath && openPath !== lastOpenedPath) {
+        lastOpenedPath = openPath;
+        void loadOpenedBackup(openPath);
     }
 
     function close() {
@@ -79,6 +93,8 @@
         if (!file) return;
         error = '';
         packageValue = null;
+        localDatabaseBackupPath = '';
+        allowKeyRecovery = false;
         fileName = file.name;
         try {
             const text = await file.text();
@@ -92,11 +108,46 @@
         }
     }
 
+    async function loadOpenedBackup(path) {
+        error = '';
+        packageValue = null;
+        localDatabaseBackupPath = '';
+        allowKeyRecovery = false;
+        fileName = path.split(/[\\/]/).pop() || '';
+        try {
+            const opened = await invoke('read_opened_backup', { path });
+            fileName = opened.name || fileName;
+            if (opened.kind === 'localDatabase') {
+                localDatabaseBackupPath = opened.path;
+                return;
+            }
+            const parsed = JSON.parse(opened.content || '');
+            if (!isEncryptedBackup(parsed)) throw new Error($_('settings.secure_backup_legacy'));
+            packageValue = parsed;
+        } catch (e) {
+            error = String(e?.message || e || $_('settings.secure_backup_legacy'));
+        }
+    }
+
     async function doImport() {
-        if (busy || !packageValue) return;
+        if (busy || (!packageValue && !localDatabaseBackupPath)) return;
         busy = true;
         error = '';
         try {
+            if (localDatabaseBackupPath) {
+                const confirmed = await showConfirm({
+                    title: $_('settings.secure_backup_title'),
+                    message: allowKeyRecovery ? $_('settings.local_backup_recovery_warning') : $_('settings.secure_backup_restore_warning'),
+                    confirmText: $_('common.confirm'),
+                    cancelText: $_('common.cancel'),
+                    variant: 'danger'
+                });
+                if (!confirmed) return;
+                await restoreLocalDatabase(localDatabaseBackupPath, password, allowKeyRecovery);
+                showToast({ message: $_('settings.secure_backup_imported'), type: 'success', duration: 2200 });
+                setTimeout(() => location.reload(), 450);
+                return;
+            }
             const payload = await openEncryptedBackup(packageValue, password);
             const confirmed = await showConfirm({
                 title: $_('settings.secure_backup_title'),
@@ -163,7 +214,7 @@
                     <i class="ph ph-file-arrow-up text-xl"></i>
                     {fileName || $_('settings.secure_backup_choose')}
                 </button>
-                {#if packageValue}
+                {#if packageValue || localDatabaseBackupPath}
                     <p class="text-[10px] text-emerald-600 dark:text-emerald-400">
                         <i class="ph-fill ph-check-circle mr-1"></i>{$_('settings.secure_backup_ready')}
                     </p>
@@ -174,6 +225,12 @@
                         on:keydown={(event) => event.key === 'Enter' && doImport()}
                         class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-amber-400 focus:ring-4 focus:ring-amber-100 dark:border-slate-600 dark:bg-slate-950/60 dark:text-slate-100" />
                 </label>
+                {#if localDatabaseBackupPath}
+                    <label class="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                        <input type="checkbox" bind:checked={allowKeyRecovery} disabled={busy} class="mt-0.5" />
+                        <span>{$_('settings.local_backup_allow_key_recovery')}</span>
+                    </label>
+                {/if}
             </div>
         {/if}
 
@@ -194,7 +251,7 @@
                     {#if busy}<i class="ph ph-spinner animate-spin mr-1"></i>{/if}{$_('settings.secure_backup_export')}
                 </button>
             {:else}
-                <button on:click={doImport} disabled={busy || !packageValue}
+                <button on:click={doImport} disabled={busy || (!packageValue && !localDatabaseBackupPath)}
                     class="flex-1 rounded-xl bg-amber-600 py-2.5 text-sm font-bold text-white transition hover:bg-amber-700 disabled:opacity-50">
                     {#if busy}<i class="ph ph-spinner animate-spin mr-1"></i>{/if}{$_('settings.secure_backup_verify')}
                 </button>

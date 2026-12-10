@@ -61,6 +61,14 @@
             badge: $enabledScheduledCount > 0 ? $enabledScheduledCount : null,
             badgeClass: 'bg-teal-100 text-teal-700'
         },
+        ...($settingsStore.enableTeams ? [{
+            id: 'teams',
+            label: $_('teams.title'),
+            icon: 'ph-users-three',
+            activeBg: 'bg-cyan-50',
+            activeText: 'text-cyan-700',
+            hoverBg: 'hover:bg-slate-50'
+        }] : []),
         {
             id: 'statistics',
             label: $_('nav.statistics'),

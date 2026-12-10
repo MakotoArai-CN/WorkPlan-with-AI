@@ -11,8 +11,8 @@ test('protection is a compact accessible switch near the end of settings', () =>
     expect(section).toContain("passwords.protection_brief");
     expect(section).not.toContain('protection_warning');
     expect(section).not.toContain('bind:value={master}');
-    expect(settings.indexOf('<VaultProtectionSettings />')).toBeGreaterThan(settings.indexOf("settings.window"));
-    expect(settings.indexOf('<VaultProtectionSettings />')).toBeLessThan(settings.indexOf("settings.about"));
+    expect(settings.indexOf('<VaultProtectionSettings />')).toBeGreaterThan(settings.indexOf("settings.secure_sync"));
+    expect(settings.indexOf('<VaultProtectionSettings />')).toBeLessThan(settings.indexOf("settings.ai_features"));
 });
 
 test('the switch commits only after modal confirmation; cancel clears the draft', () => {

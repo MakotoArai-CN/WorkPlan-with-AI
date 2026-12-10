@@ -1,12 +1,13 @@
 <script>
     import { _ } from 'svelte-i18n';
     import { onDestroy } from 'svelte';
+    import PasswordImportReview from './PasswordImportReview.svelte';
     import { importFromVaultwarden, pushToVaultwarden } from '../utils/vaultwarden.js';
 
     export let disabled = false;
     export let itemCount = 0;
     export let getItems = () => [];
-    export let onImported = () => {};
+    let importReview;
     export let onPushed = () => {};
 
     let mode = 'import';
@@ -46,19 +47,20 @@
         loading = true;
         error = '';
         result = null;
+        const isCurrent = importReview.captureContext();
         try {
             const imported = await importFromVaultwarden({
                 baseUrl,
                 email,
                 masterPassword
             });
-            result = imported;
+            if (!isCurrent()) return;
             if (!imported.items.length) {
                 error = $_('passwords.vaultwarden_empty');
                 return;
             }
             masterPassword = '';
-            onImported(imported.items);
+            result = await importReview.start(imported.items, 'vaultwarden');
         } catch (e) {
             error = e.message || String(e);
         } finally {
@@ -188,10 +190,10 @@
         {#if error}
             <div class="text-[11px] text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-lg px-3 py-2 break-words">{error}</div>
         {/if}
-        {#if mode === 'import' && result && result.items.length}
+        {#if mode === 'import' && result}
             <div class="text-[11px] text-green-700 dark:text-green-400 flex items-center gap-1.5">
                 <i class="ph-fill ph-check-circle"></i>
-                {$_('passwords.vaultwarden_success', { values: { count: result.items.length } })}
+                {$_('passwords.import_result', { values: result })}
             </div>
         {/if}
         {#if mode === 'push' && pushResult}
@@ -227,3 +229,5 @@
         </div>
     </form>
 </div>
+
+<PasswordImportReview bind:this={importReview} />

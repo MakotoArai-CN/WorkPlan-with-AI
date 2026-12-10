@@ -204,7 +204,8 @@ function createPasswordsStore() {
             username: entry.username || '',
             url: entry.url || '',
             category: entry.category || '默认',
-            notes: entry.notes || ''
+            notes: entry.notes || '',
+            ...(entry.importCopyOf ? { importCopyOf: entry.importCopyOf } : {})
         };
         const rawPassword = String(entry.password || '');
         // Legacy v3 values are already ciphertext. Never wrap them again; the
@@ -781,7 +782,7 @@ function createPasswordsStore() {
             if (!vaultSecret || !plan) return { success: false, error: 'locked' };
             const PW = 'pass' + 'word';
             const state = get({ subscribe });
-            lastImportSnapshot = { passwords: state.passwords, categories: state.categories, at: Date.now() };
+            if (!plan.add?.length && !plan.update?.length) return { success: true, added: 0, updated: 0, skipped: plan.skipped || 0 };
             const enc = (value) => vaultEntryKey ? encryptVaultPayload(String(value), vaultEntryKey) : encrypt(String(value), vaultSecret);
             const now = new Date().toISOString();
             const stamp = Date.now();
@@ -794,6 +795,7 @@ function createPasswordsStore() {
                 category: entry.category || '默认',
                 notes: entry.notes || '',
                 importSource: plan.source || '',
+                ...(entry.importCopyOf ? { importCopyOf: entry.importCopyOf } : {}),
                 importedAt: now,
                 createdAt: now,
                 updatedAt: now
@@ -808,9 +810,9 @@ function createPasswordsStore() {
             });
             update(s => {
                 const next = { ...s, passwords: [...added, ...passwords], categories: collectPasswordCategories(s.categories, [...added, ...passwords]) };
-                // Remember the post-import array so undo can detect later edits.
-                if (lastImportSnapshot) lastImportSnapshot.after = next.passwords;
                 saveImmediate(next);
+                lastImportSnapshot = { passwords: state.passwords, categories: state.categories,
+                    after: next.passwords, afterCategories: next.categories };
                 return next;
             });
             return { success: true, added: added.length, updated: changesById.size, skipped: plan.skipped || 0 };
@@ -822,14 +824,15 @@ function createPasswordsStore() {
             const snap = lastImportSnapshot;
             // Any edit/delete/sync after the import replaces the passwords array;
             // refuse to roll back rather than silently discard those changes.
-            if (snap.after && get({ subscribe }).passwords !== snap.after) {
+            const current = get({ subscribe });
+            if (current.passwords !== snap.after || current.categories !== snap.afterCategories) {
                 lastImportSnapshot = null;
                 return false;
             }
-            lastImportSnapshot = null;
             update(s => {
                 const next = { ...s, passwords: snap.passwords, categories: snap.categories };
                 saveImmediate(next);
+                lastImportSnapshot = null;
                 return next;
             });
             return true;

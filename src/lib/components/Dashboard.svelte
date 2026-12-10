@@ -1,18 +1,57 @@
 <script>
     import DatePicker from './DatePicker.svelte';
-    import { taskStore, viewDate, today, activeTasks, completedTasks, futurePreviews, activeTask } from '../stores/tasks.js';
+    import { taskStore, viewDate, today, activeTasks, completedTasks, futurePreviews, activeTask, currentView } from '../stores/tasks.js';
+    import { settingsStore } from '../stores/settings.js';
+    import { teamsStore, requestTeamTaskSelection } from '../stores/teams.js';
+    import { showToast } from '../stores/modal.js';
     import { addLocalDays, formatLocalDate, parseLocalDate } from '../utils/datetime.js';
     import { configureAiPanel, showAiPanel } from '../stores/ai.js';
     import TaskCard from './TaskCard.svelte';
     import { _, locale } from 'svelte-i18n';
     import { toIntlLocale } from '../i18n/index.js';
     import { fly, fade } from 'svelte/transition';
+    import { onDestroy, onMount } from 'svelte';
 
     export let openModal;
     export let openDetailPanel = null;
 
     let isAllExpanded = false;
     let dateDirection = 1;
+
+    let teamRefreshTimer;
+    onMount(() => {
+        if ($settingsStore.enableTeams) void teamsStore.initialize().then(() => teamsStore.refreshBoard()).catch(() => {});
+        teamRefreshTimer = setInterval(() => {
+            if ($settingsStore.enableTeams && document.visibilityState === 'visible' && $teamsStore.user) {
+                void Promise.all([teamsStore.refreshActiveTeam(), teamsStore.refreshBoard()]).catch(() => {});
+            }
+        }, 15000);
+    });
+    onDestroy(() => { if (teamRefreshTimer) clearInterval(teamRefreshTimer); });
+
+    $: teamBoardTasks = (() => {
+        if (!$settingsStore.enableTeams || !$teamsStore.user || !$teamsStore.activeTeamId) return [];
+        const teamTasks = [...$teamsStore.tasks, ...($teamsStore.boardTasks || []).filter(task => task.team_id !== $teamsStore.activeTeamId)];
+        const assignedIds = new Set(teamTasks.filter(task => task.assigned_to === $teamsStore.user.id && (task.task_date || $today) === $viewDate).map(task => task.id));
+        const childrenByParent = new Map();
+        for (const child of teamTasks.filter(task => task.parent_id)) {
+            const children = childrenByParent.get(child.parent_id) || [];
+            children.push(child);
+            childrenByParent.set(child.parent_id, children);
+        }
+        return teamTasks
+            .filter(task => task.assigned_to === $teamsStore.user.id && (!task.parent_id || !assignedIds.has(task.parent_id)) && (task.task_date || $today) === $viewDate)
+            .map(task => ({
+                ...task,
+                isTeamTask: true,
+                teamId: task.team_id,
+                date: `${task.task_date || $today}T09:00`,
+                note: task.description || '',
+                subtasks: (childrenByParent.get(task.id) || []).map(child => ({ ...child, teamTask: true, teamId: child.team_id }))
+            }));
+    })();
+    $: teamActiveTasks = teamBoardTasks.filter(task => task.status !== 'done');
+    $: teamCompletedTasks = teamBoardTasks.filter(task => task.status === 'done');
 
     function dateMotionDuration() {
         if (typeof document !== 'undefined' && document.documentElement.classList.contains('reduce-animations')) return 0;
@@ -68,8 +107,18 @@
         showAiPanel.set(true);
     }
 
-    function selectTask(task) {
+    async function selectTask(task) {
         showAiPanel.set(false);
+        if (task.isTeamTask) {
+            if (task.teamId !== $teamsStore.activeTeamId) {
+                try { await teamsStore.setActiveTeam(task.teamId); }
+                catch (error) { showToast({ message: String(error?.message || error), type: 'error' }); return; }
+            }
+            activeTask.set(null);
+            requestTeamTaskSelection(task.id);
+            currentView.set('teams');
+            return;
+        }
         activeTask.set(task);
         openDetailPanel?.('detail');
     }
@@ -168,7 +217,7 @@
         </div>
     {/if}
 
-    {#if $activeTasks.length === 0 && $completedTasks.length === 0 && $futurePreviews.length === 0}
+    {#if $activeTasks.length === 0 && teamActiveTasks.length === 0 && $completedTasks.length === 0 && teamCompletedTasks.length === 0 && $futurePreviews.length === 0}
         <div class="flex flex-col items-center justify-center h-64 text-slate-400">
             <i class="ph ph-coffee text-4xl mb-2"></i>
             <p class="text-sm">{$_('dashboard.no_tasks')}</p>
@@ -177,6 +226,16 @@
 
     {#each $activeTasks as task (task.id)}
         <TaskCard {task} {openModal} onSelect={() => selectTask(task)} />
+    {/each}
+
+    {#each teamActiveTasks as task (`team-${task.id}`)}
+        {#if task.teamId === $teamsStore.activeTeamId}
+            <TaskCard {task} {openModal} onSelect={() => selectTask(task)} />
+        {:else}
+            <button class="w-full rounded-xl border bg-white p-3 text-left" on:click={() => selectTask(task)}>
+                <strong>{$_('teams.team_badge')} · {$teamsStore.teams.find(team => team.id === task.teamId)?.name}</strong> — {task.title}
+            </button>
+        {/if}
     {/each}
 
     {#if $completedTasks.length > 0}
@@ -204,6 +263,20 @@
                             <div class="text-sm line-through text-slate-500 font-medium">{task.title}</div>
                         </div>
                     </div>
+                {/each}
+            </div>
+        </div>
+    {/if}
+
+    {#if teamCompletedTasks.length > 0}
+        <div class="pt-8 pb-4">
+            <h3 class="text-xs font-bold text-cyan-700 uppercase tracking-wider mb-4 flex items-center gap-2">
+                <i class="ph-fill ph-users-three"></i> {$_('teams.completed_team_tasks')}
+                <div class="h-px bg-cyan-100 flex-1"></div>
+            </h3>
+            <div class="space-y-2">
+                {#each teamCompletedTasks as task (`team-done-${task.id}`)}
+                    <TaskCard {task} {openModal} onSelect={() => selectTask(task)} />
                 {/each}
             </div>
         </div>

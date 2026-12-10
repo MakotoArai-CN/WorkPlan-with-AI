@@ -1,6 +1,7 @@
 <script>
     import { createEventDispatcher, onMount, onDestroy } from 'svelte';
     import { currentView, taskStore } from '../stores/tasks.js';
+    import { settingsStore } from '../stores/settings.js';
     import { showToast } from '../stores/modal.js';
     import { _ } from 'svelte-i18n';
     import { get } from 'svelte/store';
@@ -14,6 +15,7 @@
     let hasSelection = false;
     let hasFocusedInput = false;
     let frozenState = { hasSelection: false, hasFocusedInput: false };
+    let contextTaskId = '';
     let savedActiveElement = null;
     let savedSelectionRange = { start: 0, end: 0 };
     function updateContextState() {
@@ -33,6 +35,7 @@
         { id: 'paste', label: $_('context_menu.paste'), icon: 'ph-clipboard', shortcut: 'Ctrl+V', show: frozenState.hasFocusedInput },
         { id: 'divider2', type: 'divider', show: true },
         { id: 'createTask', label: $_('context_menu.create_task'), icon: 'ph-plus-circle', shortcut: 'Ctrl+N', show: true },
+        { id: 'shareTask', label: $_('teams.share_task'), icon: 'ph-users-three', shortcut: '', show: Boolean(contextTaskId && $settingsStore.enableTeams) },
         { id: 'aiChat', label: $_('nav.ai_chat'), icon: 'ph-chat-teardrop-dots', shortcut: 'Ctrl+I', show: true },
         { id: 'divider3', type: 'divider', show: true },
         { id: 'dailyReport', label: $_('context_menu.daily_report'), icon: 'ph-sun', shortcut: '', show: true },
@@ -45,6 +48,10 @@
         event.preventDefault();
         updateContextState();
         frozenState = { hasSelection, hasFocusedInput };
+        const taskCard = event.target?.closest?.('[data-workplan-task-id]');
+        contextTaskId = taskCard?.hasAttribute('data-workplan-team-task')
+            ? ''
+            : taskCard?.getAttribute('data-workplan-task-id') || '';
         const activeEl = document.activeElement;
         savedActiveElement = activeEl;
         if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
@@ -131,6 +138,9 @@
                 break;
             case 'createTask':
                 dispatch('createTask');
+                break;
+            case 'shareTask':
+                if (contextTaskId) dispatch('shareTask', { taskId: contextTaskId });
                 break;
             case 'aiChat':
                 dispatch('openAiChat');

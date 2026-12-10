@@ -99,8 +99,13 @@ export async function openDownloadedUpdate(manual = false) {
             updateDownload.update(value => value.id === state.id ? { ...value, stage: 'handoff' } : value);
             return;
         }
-        const result = await invoke('open_downloaded_update', { id: state.id, manual });
-        if (result?.canceled) {
+        const result = await invoke('open_downloaded_update', {
+            id: state.id, manual, repairMsiCache: !manual && Boolean(state.msiCacheVersion)
+        });
+        if (result?.msi_cache_missing) {
+            updateDownload.update(value => value.id === state.id
+                ? { ...value, msiCacheVersion: result.installed_version } : value);
+        } else if (result?.canceled) {
             updateDownload.update(value => value.id === state.id ? { ...value, canceled: true } : value);
         } else if (result?.android_path) {
             const bridge = typeof window !== 'undefined' && window.WorkPlanAndroid;

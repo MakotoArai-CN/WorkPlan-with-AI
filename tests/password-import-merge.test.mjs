@@ -67,13 +67,35 @@ describe('classifyImport', () => {
         const plan = buildImportPlan(c);
         expect(plan).toEqual({ add: [], update: [], skipped: 2 });
     });
-    test('collapses duplicates inside the file (last wins)', () => {
+    test('conflicting file rows require a choice even in an empty vault', () => {
         const c = classifyImport([], [
             e({ title: 'A', username: 'u', [PW]: '1', url: 'a.com' }),
             e({ title: 'A', username: 'u', [PW]: '2', url: 'www.a.com' })
         ]);
         expect(c.summary.duplicatesInFile).toBe(1);
-        expect(c.items[0].imported[PW]).toBe('2');
+        const [group] = pendingDecisions(c);
+        expect(buildImportPlan(c).add).toEqual([]);
+        for (const variant of [0, 1]) {
+            expect(buildImportPlan(c, { [group.key]: { variant } }).add).toEqual([group.variants[variant].imported]);
+        }
+    });
+    test('reports local duplicate identities and matches an exact existing record', () => {
+        const locals = [
+            e({ id: 'old', title: 'A', username: 'u', [PW]: 'old', url: 'a.com' }),
+            e({ id: 'current', title: 'A', username: 'u', [PW]: 'current', url: 'a.com' })
+        ];
+        const c = classifyImport(locals, [
+            e({ title: 'A', username: 'u', [PW]: 'current', url: 'a.com' })
+        ]);
+        expect(c.summary.localDuplicateKeys).toBe(1);
+        expect(c.items[0].kind).toBe(IMPORT_KIND.IDENTICAL);
+        expect(c.items[0].local.id).toBe('current');
+        expect(c.items[0].localMatches).toHaveLength(2);
+        expect(pendingDecisions(c)).toHaveLength(1);
+        expect(buildImportPlan(c)).toMatchObject({ add: [], update: [], skipped: 1 });
+        const changed = classifyImport(locals, [{ ...locals[0], [PW]: 'changed' }]);
+        const plan = buildImportPlan(changed, { [changed.items[0].key]: { localId: 'current', choice: RESOLUTION.USE_IMPORTED } });
+        expect(plan.update).toEqual([{ id: 'current', changes: { [PW]: 'changed' } }]);
     });
 });
 
@@ -90,11 +112,16 @@ describe('buildImportPlan', () => {
         const plan = buildImportPlan(c, { [key]: RESOLUTION.USE_IMPORTED });
         expect(plan.update).toEqual([{ id: '1', changes: { [PW]: 'new', notes: 'I' } }]);
     });
-    test('keep both adds a renamed copy', () => {
+    test('keep both adds a marked copy that is idempotent on the next import', () => {
         const plan = buildImportPlan(c, { [key]: RESOLUTION.KEEP_BOTH });
         expect(plan.add).toHaveLength(1);
         expect(plan.add[0].title).toBe('GitHub (导入)');
+        expect(plan.add[0].importCopyOf).toBe(key);
         expect(plan.update).toHaveLength(0);
+        const repeated = classifyImport([...local, plan.add[0]], incoming);
+        expect(repeated.summary.identical).toBe(1);
+        expect(pendingDecisions(repeated)).toHaveLength(0);
+        expect(buildImportPlan(repeated)).toMatchObject({ add: [], update: [], skipped: 1 });
     });
     test('merge concatenates notes', () => {
         const plan = buildImportPlan(c, { [key]: RESOLUTION.MERGE });

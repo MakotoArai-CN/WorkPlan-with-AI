@@ -1,6 +1,6 @@
 const APPROVAL_TYPES = new Set([
     'task_card', 'multi_task_card', 'delete_confirm', 'update_confirm',
-    'multi_update_confirm', 'batch_complete_confirm', 'mixed_confirm', 'subtask_confirm'
+    'multi_update_confirm', 'batch_complete_confirm', 'mixed_confirm', 'subtask_confirm', 'team_action_confirm'
 ]);
 const COMPARED_FIELDS = ['title', 'status', 'priority', 'date', 'deadline', 'note', 'subtasks', 'repeatDays', 'enabled'];
 
@@ -20,6 +20,9 @@ export function captureMessageApproval({ message, getMessage, getItems, getConte
     if (message.type === 'multi_task_card' && (!Array.isArray(message.tasks) || message.tasks.length > 100)) return () => false;
     if (['tasks', 'operations', 'updateOps', 'deleteOps'].some(field => message[field] !== undefined && !Array.isArray(message[field]))) return () => false;
     if (message.type === 'task_card' && (!message.data || typeof message.data.title !== 'string')) return () => false;
+    if (message.type === 'team_action_confirm' && (!message.teamAction || typeof message.teamAction.action !== 'string'
+        || !message.teamAction.payload || typeof message.teamAction.payload !== 'object'
+        || typeof message.teamAction.teamId !== 'string')) return () => false;
     if (['update_confirm', 'subtask_confirm'].includes(message.type) && !message.task) return () => false;
     if (message.type === 'delete_confirm' && !message.tasks?.length) return () => false;
     if (['multi_update_confirm', 'batch_complete_confirm'].includes(message.type) && !message.operations?.length) return () => false;

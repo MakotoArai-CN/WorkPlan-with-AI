@@ -168,3 +168,25 @@ test('NSIS artwork is deterministic, correct-sized BMP and does not replace stan
     const native = readFileSync(new URL('../src-tauri/src/windows_update.rs', import.meta.url), 'utf8');
     expect(native.includes('/S /UPDATE /D=')).toBe(true);
 });
+
+test('WiX bundles WorkPlan artwork with the native dialogs and a clear text area', () => {
+    const config = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+    const wix = config.bundle.windows.wix;
+    expect(Object.keys(wix).sort()).toEqual(['bannerPath', 'dialogImagePath']);
+    for (const [key, width, height, sidebar, layout, blankStart, blankEnd] of [
+        ['bannerPath', 493, 58, false, { centerX: 454 }, 0, 400],
+        ['dialogImagePath', 493, 312, true, { artWidth: 164 }, 164, 493]
+    ]) {
+        const artwork = readFileSync(new URL('../src-tauri/' + wix[key], import.meta.url));
+        expect(artwork.toString('ascii', 0, 2)).toBe('BM');
+        expect(artwork.readInt32LE(18)).toBe(width);
+        expect(artwork.readInt32LE(22)).toBe(height);
+        expect(artwork.equals(installerBitmap(width, height, sidebar, layout))).toBe(true);
+        const stride = Math.ceil(width * 3 / 4) * 4;
+        const offset = artwork.readUInt32LE(10);
+        for (let row = 0; row < height; row++) {
+            const start = offset + row * stride;
+            expect(artwork.subarray(start + blankStart * 3, start + blankEnd * 3).every(channel => channel === 255)).toBe(true);
+        }
+    }
+});

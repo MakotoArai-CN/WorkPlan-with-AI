@@ -19,6 +19,20 @@
     </header>
 
     <div class="flex-1 overflow-y-auto p-4 space-y-3">
+        {#if $settingsStore.enableTeams}
+            <button on:click={() => navigateTo('teams')}
+                class="w-full bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex items-center gap-4 hover:bg-slate-50 transition">
+                <div class="w-12 h-12 bg-cyan-100 rounded-xl flex items-center justify-center">
+                    <i class="ph-fill ph-users-three text-2xl text-cyan-600"></i>
+                </div>
+                <div class="flex-1 text-left">
+                    <div class="font-bold text-slate-800">{$_('teams.title')}</div>
+                    <div class="text-xs text-slate-500">{$_('teams.subtitle')}</div>
+                </div>
+                <i class="ph-bold ph-caret-right text-slate-300"></i>
+            </button>
+        {/if}
+
         <button on:click={() => navigateTo('statistics')}
             class="w-full bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex items-center gap-4 hover:bg-slate-50 transition">
             <div class="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center">

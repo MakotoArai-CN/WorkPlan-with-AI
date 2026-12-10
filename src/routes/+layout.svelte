@@ -11,7 +11,8 @@
     import { notesStore } from '$lib/stores/notes.js';
     import { passwordsStore } from '$lib/stores/passwords.js';
     import { initSecureSync } from '$lib/utils/secure-sync.js';
-    import { isWebDemo } from '$lib/utils/runtime.js';
+    import { isTauriRuntime, isWebDemo } from '$lib/utils/runtime.js';
+    import { connectBackupOpens } from '$lib/utils/backup-open.js';
     import { initLocalDatabase, installLocalDatabaseMirror } from '$lib/utils/local-db.js';
     import { formatLocalDate } from '$lib/utils/datetime.js';
     import { showExitToast } from '$lib/stores/navigation.js';
@@ -26,7 +27,8 @@
     let backupModule;
     let startupError = '';
     let showStartupRepair = false;
-    import { backupModal, closeBackupModal } from '$lib/stores/backup-modal.js';
+    import { backupModal, closeBackupModal, openBackupModal } from '$lib/stores/backup-modal.js';
+    import { showToast } from '$lib/stores/modal.js';
     import { get } from 'svelte/store';
     import { setupI18n, refreshSystemLocale } from '$lib/i18n/index.js';
     import { _, isLoading } from 'svelte-i18n';
@@ -39,6 +41,7 @@
         let unlistenAutostart = () => {};
         let unlistenUpdate = () => {};
         let unlistenAbout = () => {};
+        let unlistenBackupOpen = () => {};
         let notificationTimer = null;
         let interval = null;
         let heartbeatInterval = null;
@@ -57,6 +60,16 @@
                 });
             }
             if (destroyed) return;
+
+            if (isTauriRuntime) try {
+                const { listen } = await import('@tauri-apps/api/event');
+                const { invoke } = await import('@tauri-apps/api/core');
+                unlistenBackupOpen = await connectBackupOpens({ invoke, listen, modal: backupModal, open: openBackupModal,
+                    reportError: error => showToast({ message: String(error?.message || error), type: 'error' }) });
+                if (destroyed) { unlistenBackupOpen(); return; }
+            } catch (error) {
+                console.log('Native backup file opening is unavailable:', error);
+            }
 
             try {
                 const localDb = await initLocalDatabase();
@@ -155,6 +168,7 @@
             unlistenAutostart();
             unlistenUpdate();
             unlistenAbout();
+            unlistenBackupOpen();
             if (notificationTimer) clearTimeout(notificationTimer);
             if (interval) clearInterval(interval);
             if (heartbeatInterval) clearInterval(heartbeatInterval);
@@ -197,9 +211,11 @@
         </div>
     {/if}
     <slot />
+{/if}
+{#if i18nReady || startupError}
     {#if $backupModal.show}
         {#await (backupModule ||= loadBackupModal()) then module}
-            <svelte:component this={module.default} show={$backupModal.show} mode={$backupModal.mode} onClose={closeBackupModal} />
+            <svelte:component this={module.default} show={$backupModal.show} mode={$backupModal.mode} openPath={$backupModal.openPath} onClose={closeBackupModal} />
         {/await}
     {/if}
 {/if}

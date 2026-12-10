@@ -109,6 +109,12 @@ bun run tauri build
 
 > Windows 下如果项目路径包含中文等非 ASCII 字符，Android NDK 链接阶段可能失败，请将项目放到纯英文路径。
 
+### Windows MSI 更新恢复
+
+通过应用内更新时，如果 Windows Installer 丢失了当前版本的安装缓存，WorkPlan 会先询问是否恢复。确认后，WorkPlan 从官方发行记录取回旧 MSI，核对 SHA-256、产品码和包码，再让 Windows Installer 重新缓存。只有恢复成功才继续升级；取消、找不到原包或校验失败时不会继续安装。
+
+该流程需要从已支持此功能的 WorkPlan 中发起。直接运行 MSI 时仍使用 Windows Installer 自带流程。如果应用启动不了或原包已无法取得，请保留用户数据并参考[微软官方排查指引](https://support.microsoft.com/zh-cn/topic/cca7d1b6-65a9-3d98-426b-e9f927e1eb4d)，不要从别的电脑复制 Windows Installer 缓存。
+
 ### Arch Linux
 
 AppImage 内置了 Ubuntu 构建环境的 GTK/WebKit 运行库，在 Arch 上可能因系统库版本冲突直接崩溃。每次正式发布会自动构建并验证 Arch x86_64 安装包，优先下载 Release 中的 `.pkg.tar.zst`：
@@ -170,6 +176,12 @@ AI 聊天的「检测能力」现在会保留每一项失败原因（悬停能�
 ### Access Key
 
 首次使用需要输入 Access Key 用于云端数据隔离，可以输入任意字符串，也可以使用随机生成。建议设置得复杂一些。
+
+### 团队协作
+
+团队入口默认关闭，可在“系统设置 → 任务与协作”单独启用。团队需要配置 Supabase Auth 并验证成员邮箱；Access Key 和显示名称不作为团队授权。部署步骤、RLS 和邀请规则见 [`docs/TEAM_COLLABORATION.md`](docs/TEAM_COLLABORATION.md) 和 [`docs/sql/team_collaboration.sql`](docs/sql/team_collaboration.sql)。团队任务、备注和进度目前不是端到端加密数据，请勿放入密码或其他机密。
+
+加密备份支持版本化读取；格式、兼容策略与后量子评估见 [`docs/CRYPTO_AGILITY.md`](docs/CRYPTO_AGILITY.md)。
 
 ### AI 配置
 

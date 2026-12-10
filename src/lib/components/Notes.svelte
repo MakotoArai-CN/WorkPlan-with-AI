@@ -1,5 +1,5 @@
 <script>
-    import { buildAutocompleteContext, normalizeSuggestion } from '../utils/notes-autocomplete.js';
+    import { buildAutocompleteContext, normalizeSuggestion, shouldAcceptNoteSuggestion } from '../utils/notes-autocomplete.js';
     import { createLatestEditorRequest, ensureVditorIcons, noteDraftChanged, rangeAtBlockStart, rangeAtEditorEnd } from '../utils/notes-editor.js';
     import { isTableRowLine, tableFromRow } from '../utils/markdown-table.js';
     import { matchesSearchQuery } from '../utils/search-text.js';
@@ -53,6 +53,7 @@
     let milkdownEditor = null;
     let milkdownContainer;
     let milkdownCommandApi = null;
+    let milkdownEditorViewCtx = null;
     let activeEditorType = null;
     let selectedEditorType = 'vditor';
     let editorInitToken = 0;
@@ -114,7 +115,7 @@
         notesStore.load();
         isMobile = window.innerWidth < 768;
         window.addEventListener("resize", handleResize);
-        document.addEventListener("keydown", handleKeydown);
+        document.addEventListener("keydown", handleKeydown, true);
         const saved = localStorage.getItem("workplan_notes_autosave");
         if (saved !== null) {
             autoSaveEnabled = saved === "true";
@@ -125,7 +126,7 @@
     onDestroy(() => {
         unregisterUpdatePreparation();
         window.removeEventListener("resize", handleResize);
-        document.removeEventListener("keydown", handleKeydown);
+        document.removeEventListener("keydown", handleKeydown, true);
         flushPendingEdits();
         void destroyEditor();
         cancelAiSuggestion();
@@ -146,6 +147,22 @@
     }
 
     function handleKeydown(e) {
+        const target = e.target;
+        const editingSurface = target instanceof Element && target.closest('[contenteditable="true"]');
+        const activeEditor = !!editingSurface && (
+            (vditorInstance && vditorContainer?.contains(editingSurface))
+            || (milkdownEditor && milkdownContainer?.contains(editingSurface))
+        );
+        if (shouldAcceptNoteSuggestion(e, {
+            activeEditor: editMode && activeEditor,
+            hasSuggestion: !!aiSuggestion,
+            composing: editorComposing
+        })) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            acceptAiSuggestion(editingSurface.closest('.ProseMirror') ? 'milkdown' : 'vditor');
+            return;
+        }
         if (!e.isComposing && !editorComposing && (e.ctrlKey || e.metaKey) && e.key === "s") {
             e.preventDefault();
             if (editMode && $activeNote) {
@@ -157,6 +174,33 @@
                 });
             }
         }
+    }
+
+    function acceptAiSuggestion(editorType) {
+        if (!aiSuggestion) return;
+        const suggestion = aiSuggestion;
+        try {
+            if (editorType === 'milkdown' && milkdownEditor && milkdownEditorViewCtx) {
+                milkdownEditor.action((ctx) => {
+                    const view = ctx.get(milkdownEditorViewCtx);
+                    const { from, to } = view.state.selection;
+                    view.dispatch(view.state.tr.insertText(suggestion, from, to));
+                    view.focus();
+                });
+            } else if (editorType === 'vditor' && vditorInstance) {
+                if (!document.execCommand('insertText', false, suggestion)) return;
+            } else {
+                return;
+            }
+        } catch {
+            return;
+        }
+        cancelAiSuggestion();
+        queueMicrotask(() => {
+            if (!editMode || !editingNoteId) return;
+            syncContentFromEditor();
+            if (autoSaveEnabled) scheduleAutoSave();
+        });
     }
 
     function toggleAutoSave() {
@@ -409,15 +453,6 @@
                         // Keep Vditor's default behaviour on any mismatch.
                     }
                 }
-                if (e.key === 'Tab' && aiSuggestion && !e.shiftKey) {
-                    e.preventDefault();
-                    if (vditorInstance) {
-                        // insertValue() accepts raw HTML. AI suggestions must enter as text.
-                        document.execCommand('insertText', false, aiSuggestion);
-                        cancelAiSuggestion();
-                    }
-                    return true;
-                }
             },
             after: () => {
                 if (token !== editorInitToken || selectedEditorType !== 'vditor' || !editMode) {
@@ -440,7 +475,7 @@
 
     async function initMilkdown(token) {
         if (!milkdownContainer) return;
-        const { Editor, rootCtx, defaultValueCtx } = await import('@milkdown/core');
+        const { Editor, rootCtx, defaultValueCtx, editorViewCtx } = await import('@milkdown/core');
         const commonmarkApi = await import('@milkdown/preset-commonmark');
         const { commonmark } = commonmarkApi;
         const { nord } = await import('@milkdown/theme-nord');
@@ -449,6 +484,7 @@
         if (token !== editorInitToken || selectedEditorType !== 'milkdown' || !editMode) return;
 
         const container = milkdownContainer;
+        milkdownEditorViewCtx = editorViewCtx;
         container.innerHTML = '';
         milkdownCommandApi = { ...commonmarkApi, getMarkdown };
         let editor = null;
@@ -674,6 +710,7 @@
         }
         if (currentMilkdown) {
             milkdownCommandApi = null;
+            milkdownEditorViewCtx = null;
         }
     }
 

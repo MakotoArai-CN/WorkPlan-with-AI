@@ -27,8 +27,7 @@
     import CryptoJS from "crypto-js";
     import { _ } from 'svelte-i18n';
     import { get as getI18n } from 'svelte/store';
-    import ImportConflictModal from './ImportConflictModal.svelte';
-    import { normalizeImportRow, classifyImport, pendingDecisions, buildImportPlan } from '../utils/password-import-merge.js';
+    import PasswordImportReview from './PasswordImportReview.svelte';
 
     let masterPassword = "";
     let confirmPassword = "";
@@ -112,10 +111,8 @@
     let importProgress = 0;
     let importTotal = 0;
     let showImportProgress = false;
-    let showConflictModal = false;
-    let conflictItems = [];
-    let pendingClassification = null;
-    let pendingImportSource = '';
+    let importReview;
+    let encryptedImportContext;
     let canUndoImport = false;
     let displayCount = 50;
     let searchTimer;
@@ -942,16 +939,17 @@ async function handleChangeMasterPassword() {
     async function handleImportFile(event) {
         const t = getI18n(_);
         const file = event.target.files?.[0];
-        if (!file) return;
+        if (!file || !importReview || !$isPasswordsUnlocked) return;
+        const isCurrent = importReview.captureContext();
         isImporting = true;
         const fileName = file.name.toLowerCase();
         try {
             if (fileName.endsWith(".xlsx") || fileName.endsWith(".xls")) {
-                await importFromExcel(file);
+                await importFromExcel(file, isCurrent);
             } else if (fileName.endsWith(".csv")) {
-                await importFromCSV(file);
+                await importFromCSV(file, isCurrent);
             } else if (fileName.endsWith(".json")) {
-                await importFromJSON(file);
+                await importFromJSON(file, isCurrent);
             } else {
                 showToast({
                     message: t('passwords.unsupported_format'),
@@ -966,7 +964,7 @@ async function handleChangeMasterPassword() {
         }
     }
 
-    async function importFromExcel(file) {
+    async function importFromExcel(file, isCurrent) {
         const t = getI18n(_);
         const ExcelJS = await import("exceljs");
         const workbook = new ExcelJS.Workbook();
@@ -1004,10 +1002,10 @@ async function handleChangeMasterPassword() {
             }
         });
 
-        await processImportedDataAsync(jsonData);
+        if (isCurrent()) await processImportedDataAsync(jsonData);
     }
 
-    async function importFromCSV(file) {
+    async function importFromCSV(file, isCurrent) {
         const t = getI18n(_);
         const text = (await file.text()).replace(/^\uFEFF/, "");
         const rows = parseCSV(text);
@@ -1025,7 +1023,7 @@ async function handleChangeMasterPassword() {
             });
             if (Object.keys(row).length > 0) data.push(row);
         }
-        await processImportedDataAsync(data);
+        if (isCurrent()) await processImportedDataAsync(data);
     }
 
     // RFC 4180-ish parser: handles quoted commas, escaped quotes, CRLF and
@@ -1071,12 +1069,14 @@ async function handleChangeMasterPassword() {
         return rows;
     }
 
-    async function importFromJSON(file) {
+    async function importFromJSON(file, isCurrent) {
         const t = getI18n(_);
         const text = await file.text();
+        if (!isCurrent()) return;
         try {
             const json = JSON.parse(text);
             if (json.encrypted) {
+                encryptedImportContext = isCurrent;
                 importData = json;
                 importAttempts = 0;
                 importPasswordInput = "";
@@ -1097,6 +1097,7 @@ async function handleChangeMasterPassword() {
     function verifyImportPassword() {
         const t = getI18n(_);
         if (!importPasswordInput || !importData) return;
+        if (!encryptedImportContext?.()) return cancelImportPassword();
         try {
             const decrypted = CryptoJS.AES.decrypt(
                 importData.data,
@@ -1106,6 +1107,7 @@ async function handleChangeMasterPassword() {
                 throw new Error(t('passwords.decrypt_failed'));
             }
             const data = JSON.parse(decrypted);
+            encryptedImportContext = null;
             showImportPasswordModal = false;
             importData = null;
             importPasswordInput = "";
@@ -1132,6 +1134,7 @@ async function handleChangeMasterPassword() {
     }
 
     function cancelImportPassword() {
+        encryptedImportContext = null;
         showImportPasswordModal = false;
         importData = null;
         importPasswordInput = "";
@@ -1141,54 +1144,15 @@ async function handleChangeMasterPassword() {
     // Incremental import: classify against decrypted local entries, ask only
     // when something actually differs, then apply in one encrypted write.
     async function processImportedDataAsync(data, source = 'file') {
-        const t = getI18n(_);
-        if (!Array.isArray(data) || data.length === 0) {
-            showToast({ message: t('passwords.no_import_data'), type: "warning" });
+        if (!Array.isArray(data)) {
+            showToast({ message: getI18n(_)('passwords.json_invalid'), type: 'error' });
             return;
         }
-        const defaultCategory = t('passwords.categories.default') || 'Default';
-        const incoming = data.map((row) => normalizeImportRow(row, defaultCategory)).filter(Boolean);
-        if (incoming.length === 0) {
-            showToast({ message: t('passwords.import_empty'), type: "warning" });
-            return;
+        const result = await importReview?.start(data, source);
+        if (result?.added || result?.updated) {
+            decryptedCache = {};
+            canUndoImport = true;
         }
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        const classification = classifyImport(passwordsStore.getDecryptedPasswords(), incoming);
-        pendingClassification = classification;
-        pendingImportSource = source;
-        const pending = pendingDecisions(classification);
-        if (pending.length > 0) {
-            conflictItems = pending;
-            showConflictModal = true;
-            return;
-        }
-        finishImport({});
-    }
-
-    function finishImport(decisions) {
-        const t = getI18n(_);
-        showConflictModal = false;
-        if (!pendingClassification) return;
-        const plan = { ...buildImportPlan(pendingClassification, decisions), source: pendingImportSource };
-        pendingClassification = null;
-        conflictItems = [];
-        const result = passwordsStore.applyImportPlan(plan);
-        decryptedCache = {};
-        if (!result.success) {
-            showToast({ message: t('passwords.import_failed', { values: { error: result.error } }), type: "error" });
-            return;
-        }
-        canUndoImport = result.added + result.updated > 0;
-        showToast({
-            message: t('passwords.import_result', { values: { added: result.added, updated: result.updated, skipped: result.skipped } }),
-            type: "success",
-        });
-    }
-
-    function cancelConflictImport() {
-        showConflictModal = false;
-        pendingClassification = null;
-        conflictItems = [];
     }
 
     function undoImport() {
@@ -1900,13 +1864,7 @@ async function handleChangeMasterPassword() {
 </AnimatedModal>
 
 
-<ImportConflictModal
-    show={showConflictModal}
-    items={conflictItems}
-    summary={pendingClassification?.summary}
-    onConfirm={finishImport}
-    onCancel={cancelConflictImport}
-/>
+<PasswordImportReview bind:this={importReview} />
 
 {#if canUndoImport && !showImportProgress}
     <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-slate-800 text-white text-sm px-4 py-2 rounded-lg shadow-lg">

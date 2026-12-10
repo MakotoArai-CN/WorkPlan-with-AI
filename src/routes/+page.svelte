@@ -28,9 +28,11 @@
     const loadNotes = () => import('$lib/components/Notes.svelte');
     const loadPasswords = () => import('$lib/components/Passwords.svelte');
     const loadMoreMenu = () => import('$lib/components/MoreMenu.svelte');
+    const loadTeams = () => import('$lib/components/Teams.svelte');
     import TaskDetail from '$lib/components/TaskDetail.svelte';
     import MobileTaskDetail from '$lib/components/MobileTaskDetail.svelte';
     import TaskModal from '$lib/components/TaskModal.svelte';
+    import ShareTaskModal from '$lib/components/ShareTaskModal.svelte';
     const loadAiPanel = () => import('$lib/components/AiPanel.svelte');
     const loadAiSettings = () => import('$lib/components/AiSettings.svelte');
     import AgreementModal from '$lib/components/AgreementModal.svelte';
@@ -43,9 +45,11 @@
 
     const DESKTOP_DETAIL_VIEWS = new Set(['dashboard', 'templates', 'scheduled', 'statistics', 'notes']);
     const MOBILE_ROOT_VIEWS = new Set(['dashboard', 'templates', 'scheduled', 'notes', 'more']);
-    const MOBILE_SECONDARY_VIEWS = new Set(['aichat', 'passwords', 'settings', 'statistics', 'worklog']);
+    const MOBILE_SECONDARY_VIEWS = new Set(['aichat', 'passwords', 'settings', 'statistics', 'worklog', 'teams']);
 
     let showModal = false;
+    let showShareTask = false;
+    let shareTaskId = '';
     let editTask = null;
     let isMobile = false;
     let isAndroid = false;
@@ -132,6 +136,9 @@
     }
 
     $: if ($currentView === 'worklog' && !$settingsStore.enableOvertime) {
+        currentView.set('dashboard');
+    }
+    $: if ($currentView === 'teams' && !$settingsStore.enableTeams) {
         currentView.set('dashboard');
     }
 
@@ -258,6 +265,11 @@
         setTimeout(() => openModal(), 100);
     }
 
+    function handleShareTask(event) {
+        shareTaskId = event.detail?.taskId || '';
+        showShareTask = Boolean(shareTaskId);
+    }
+
     function handleOpenAiChat() {
         currentView.set('aichat');
     }
@@ -377,6 +389,7 @@
         {#if !isMobile}
             <ContextMenu 
                 on:createTask={handleCreateTask}
+                on:shareTask={handleShareTask}
                 on:openAiChat={handleOpenAiChat}
                 on:generateReport={handleGenerateReport}
             />
@@ -421,6 +434,10 @@
             {:else if $currentView === 'settings'}
                 {#await lazy(loadSettings) then module}
                     <svelte:component this={module.default}  />
+                {/await}
+            {:else if $currentView === 'teams' && $settingsStore.enableTeams}
+                {#await lazy(loadTeams) then module}
+                    <svelte:component this={module.default} />
                 {/await}
             {:else if $currentView === 'more'}
                 {#await lazy(loadMoreMenu) then module}
@@ -510,6 +527,7 @@
 
         <MobileNav />
         <TaskModal bind:show={showModal} {editTask} on:close={closeModal} />
+        <ShareTaskModal bind:show={showShareTask} taskId={shareTaskId} onClose={() => showShareTask = false} />
         {#if $showAiSettings}
         {#await lazy(loadAiSettings) then module}
                     <svelte:component this={module.default}  />

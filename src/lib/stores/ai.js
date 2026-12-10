@@ -1878,11 +1878,41 @@ const NATIVE_UPDATE_FIELDS_SCHEMA = {
     }
 };
 
+const TEAM_ACTIONS_TOOL = {
+    type: 'function',
+    function: {
+        name: 'workplan_team_action',
+        description: '查询或管理已加入的 WorkPlan Team 和共享任务。邀请必须绑定已验证邮箱。任何写入都先生成应用内确认卡片；任务转交请求不会直接改变负责人，必须由接收成员确认。权限由 Supabase Auth/RLS 和事务 RPC 再次验证。',
+        parameters: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', enum: ['list_teams', 'list_members', 'list_tasks', 'list_activity', 'list_comments', 'list_transfers', 'create_team', 'rename_team', 'delete_team', 'create_invite', 'revoke_invite', 'redeem_invite', 'create_task', 'update_task', 'delete_task', 'claim_task', 'assign_task', 'request_transfer', 'respond_transfer', 'cancel_transfer', 'add_comment', 'remove_member', 'transfer_leadership', 'leave_team'] },
+                team_id: { type: 'string' }, name: { type: 'string' }, display_name: { type: 'string' },
+                invitee_display_name: { type: 'string' }, invitee_email: { type: 'string' }, invite_code: { type: 'string' }, invite_id: { type: 'string' },
+                task_id: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' },
+                comment: { type: 'string' },
+                date: { type: 'string' }, deadline: { type: 'string' },
+                status: { type: 'string', enum: TASK_STATUSES }, priority: { type: 'string', enum: TASK_PRIORITIES },
+                parent_id: { type: 'string' },
+                changes: { type: 'object', properties: {
+                    title: { type: 'string' }, description: { type: 'string' }, date: { type: 'string' },
+                    deadline: { type: 'string' }, status: { type: 'string', enum: TASK_STATUSES },
+                    priority: { type: 'string', enum: TASK_PRIORITIES }
+                } },
+                member_id: { type: 'string' }, assignee_id: { type: 'string' }, transfer_id: { type: 'string' },
+                accept: { type: 'boolean' }
+            },
+            required: ['action']
+        }
+    }
+};
+
 function buildNativeToolDefinitions(allowLocalFiles = true, allowApplicationData = true) {
     const settings = get(settingsStore);
     if (settings.enableAiChatTools === false) return [];
     const tools = [
         COMMAND_EXECUTION_TOOL,
+        ...(settings.enableTeams === true ? [TEAM_ACTIONS_TOOL] : []),
         {
             type: 'function',
             function: {
@@ -2094,7 +2124,7 @@ function buildNativeToolDefinitions(allowLocalFiles = true, allowApplicationData
     }
 
     return tools.filter(tool => (tool.function.name !== 'workplan_worklog_action' || settings.enableOvertime === true)
-        && (allowApplicationData || !['workplan_project_action', 'workplan_notes_action', 'workplan_worklog_action'].includes(tool.function.name)));
+        && (allowApplicationData || !['workplan_project_action', 'workplan_notes_action', 'workplan_worklog_action', 'workplan_team_action'].includes(tool.function.name)));
 }
 
 function normalizeNativeProjectSource(source = '', fallback = 'tasks') {
@@ -2438,6 +2468,186 @@ async function runNativeProjectAction(args = {}, userText = '', assistantContext
     };
 }
 
+async function runNativeTeamAction(args, isCurrent) {
+    const { teamState, teamsStore } = await import('./teams.js');
+    const t = (key, options) => get(translate)(key, options);
+    await teamsStore.initialize();
+    if (!get(teamState).user) {
+        return { role: 'assistant', type: 'text', content: t('teams.ai_signin_required') };
+    }
+    const { user: actor, server } = get(teamState);
+    const assertCurrent = (teamId) => {
+        const latest = get(teamState);
+        if (!isCurrent() || !get(settingsStore).enableTeams || latest.server !== server ||
+            latest.user?.id !== actor.id || (teamId && latest.activeTeamId !== teamId)) {
+            throw new DOMException(t('teams.ai_actor_changed'), 'AbortError');
+        }
+    };
+    await teamsStore.refresh();
+    assertCurrent();
+    let state = get(teamState);
+    const action = String(args.action || '').toLowerCase();
+    const activeTeam = state.teams.find(team => team.id === (args.team_id || state.activeTeamId)) || null;
+    const createCard = (team, payload, detail = '') => ({
+        role: 'assistant',
+        type: 'team_action_confirm',
+        message: t('teams.ai_confirm', { values: { action: t('teams.ai_' + action), team: team?.name || args.name || '' } }),
+        detail,
+        teamAction: { action, teamId: team?.id || args.team_id || '', userId: actor.id, server, payload }
+    });
+
+    if (action === 'list_teams') {
+        const teams = state.teams;
+        return { role: 'assistant', type: 'text', content: teams.length
+            ? t('teams.ai_teams_list', { values: { teams: teams.map(team => `${team.id} | ${team.name} | ${team.role}`).join('\n') } })
+            : t('teams.ai_no_teams') };
+    }
+
+    if (action === 'create_team') {
+        if (!String(args.name || '').trim()) return { role: 'assistant', type: 'text', content: t('teams.ai_name_required') };
+        const displayName = String(args.display_name || state.user.user_metadata?.display_name || state.user.email?.split('@')[0] || '').trim();
+        if (!displayName) return { role: 'assistant', type: 'text', content: t('teams.display_name') };
+        return createCard(null, { name: String(args.name).trim(), displayName }, args.name);
+    }
+
+    if (action === 'redeem_invite') {
+        if (!String(args.invite_code || '').trim() || !String(args.display_name || '').trim()) {
+            return { role: 'assistant', type: 'text', content: t('teams.ai_invite_data_required') };
+        }
+        return createCard(null, { inviteCode: String(args.invite_code).trim(), displayName: String(args.display_name).trim() });
+    }
+
+    if (!activeTeam) return { role: 'assistant', type: 'text', content: t('teams.ai_team_required') };
+    if (state.activeTeamId !== activeTeam.id) {
+        await teamsStore.setActiveTeam(activeTeam.id);
+        state = get(teamState);
+    }
+
+    assertCurrent(activeTeam.id);
+    if (action === 'list_transfers') {
+        const transfers = state.transfers.filter(item => item.requested_by === actor.id || item.to_user === actor.id);
+        return { role: 'assistant', type: 'text', content: JSON.stringify(transfers.slice(0, 100)) };
+    }
+    if (action === 'list_tasks') {
+        const tasks = state.tasks.slice(0, 100).map(task => ({
+            id: task.id, parent_id: task.parent_id, title: task.title, status: task.status,
+            priority: task.priority, assigned_to: task.assigned_to,
+            assignee: state.members.find(member => member.user_id === task.assigned_to)?.display_name || '',
+            date: task.task_date, deadline: task.deadline, version: task.version
+        }));
+        return { role: 'assistant', type: 'text', content: t('teams.ai_tasks_list', {
+            values: { team: activeTeam.name, count: state.tasks.length, tasks: JSON.stringify(tasks) }
+        }) };
+    }
+
+    if (action === 'list_members') {
+        return { role: 'assistant', type: 'text', content: t('teams.ai_members_list', {
+            values: { team: activeTeam.name, members: state.members.map(item => `${item.user_id} | ${item.display_name} | ${item.role}`).join('\n') }
+        }) };
+    }
+    if (action === 'list_activity') {
+        const activity = await teamsStore.getTeamActivity(activeTeam.id, 100);
+        assertCurrent(activeTeam.id);
+        return { role: 'assistant', type: 'text', content: t('teams.ai_activity_list', {
+            values: { team: activeTeam.name, activity: JSON.stringify(activity || []) }
+        }) };
+    }
+    if (action === 'list_comments') {
+        const historyTask = state.tasks.find(item => item.id === args.task_id && item.team_id === activeTeam.id);
+        if (!historyTask) return { role: 'assistant', type: 'text', content: t('teams.ai_task_not_found') };
+        const comments = await teamsStore.getTaskComments(historyTask.id);
+        assertCurrent(activeTeam.id);
+        return { role: 'assistant', type: 'text', content: t('teams.ai_comments_list', {
+            values: { task: historyTask.title, comments: JSON.stringify(comments || []) }
+        }) };
+    }
+
+    const member = userId => state.members.find(item => item.user_id === userId);
+    const task = state.tasks.find(item => item.id === args.task_id);
+    const needsTask = new Set(['update_task', 'delete_task', 'claim_task', 'assign_task', 'request_transfer']);
+    if (needsTask.has(action) && !task) return { role: 'assistant', type: 'text', content: t('teams.ai_task_not_found') };
+    const leaderOnly = new Set(['rename_team', 'delete_team', 'create_invite', 'revoke_invite', 'assign_task', 'remove_member', 'transfer_leadership']);
+    if (leaderOnly.has(action) && activeTeam.role !== 'leader') return { role: 'assistant', type: 'text', content: t('teams.ai_leader_only') };
+
+    switch (action) {
+        case 'rename_team':
+            if (!String(args.name || '').trim()) return { role: 'assistant', type: 'text', content: t('teams.ai_name_required') };
+            return createCard(activeTeam, { name: String(args.name).trim() }, `${activeTeam.name} → ${String(args.name).trim()}`);
+        case 'delete_team':
+            return createCard(activeTeam, {});
+        case 'create_invite':
+            if (!String(args.invitee_display_name || '').trim() || !String(args.invitee_email || '').trim()) return { role: 'assistant', type: 'text', content: t('teams.ai_invitee_required') };
+            return createCard(activeTeam, {
+                inviteeDisplayName: String(args.invitee_display_name).trim(),
+                inviteeEmail: String(args.invitee_email).trim()
+            }, `${args.invitee_display_name} <${args.invitee_email}>`);
+        case 'revoke_invite':
+            if (!state.invites.some(invite => invite.id === args.invite_id && !invite.redeemed_at && !invite.revoked_at)) {
+                return { role: 'assistant', type: 'text', content: t('teams.ai_invite_not_found') };
+            }
+            return createCard(activeTeam, { inviteId: args.invite_id });
+        case 'create_task': {
+            if (!String(args.title || '').trim()) return { role: 'assistant', type: 'text', content: t('teams.ai_title_required') };
+            if (args.parent_id && !state.tasks.some(item => item.id === args.parent_id)) return { role: 'assistant', type: 'text', content: t('teams.ai_parent_not_found') };
+            const payload = {
+                title: String(args.title).trim(), description: String(args.description || ''),
+                status: args.status || 'todo', priority: args.priority || 'normal',
+                date: args.date || '', deadline: args.deadline || '', parent_id: args.parent_id || null
+            };
+            return createCard(activeTeam, payload, JSON.stringify({
+                title: payload.title, description: payload.description, status: payload.status,
+                priority: payload.priority, parent_id: payload.parent_id
+            }, null, 2));
+        }
+        case 'update_task': {
+            if (!args.changes || !Object.keys(args.changes).length) return { role: 'assistant', type: 'text', content: t('teams.ai_changes_required') };
+            if (activeTeam.role !== 'leader' && task.created_by !== state.user.id && task.assigned_to !== state.user.id) {
+                return { role: 'assistant', type: 'text', content: t('teams.ai_task_edit_denied') };
+            }
+            return createCard(activeTeam, { taskId: task.id, version: task.version, changes: args.changes }, `${task.title}\n${JSON.stringify(args.changes, null, 2)}`);
+        }
+        case 'delete_task':
+            if (activeTeam.role !== 'leader' && task.created_by !== state.user.id) return { role: 'assistant', type: 'text', content: t('teams.ai_task_delete_denied') };
+            return createCard(activeTeam, { taskId: task.id, version: task.version }, task.title);
+        case 'claim_task':
+            if (task.assigned_to) return { role: 'assistant', type: 'text', content: t('teams.ai_task_already_assigned') };
+            return createCard(activeTeam, { taskId: task.id }, task.title);
+        case 'assign_task':
+            if (!member(args.assignee_id)) return { role: 'assistant', type: 'text', content: t('teams.ai_member_not_found') };
+            return createCard(activeTeam, { taskId: task.id, assigneeId: args.assignee_id }, `${task.title} → ${member(args.assignee_id).display_name}`);
+        case 'request_transfer':
+            if (task.assigned_to !== state.user.id || !member(args.assignee_id)) return { role: 'assistant', type: 'text', content: t('teams.ai_transfer_invalid') };
+            return createCard(activeTeam, { taskId: task.id, assigneeId: args.assignee_id }, `${task.title} → ${member(args.assignee_id).display_name}`);
+        case 'respond_transfer': {
+            const transfer = state.transfers.find(item => item.id === args.transfer_id && item.to_user === state.user.id && item.state === 'pending');
+            if (!transfer) return { role: 'assistant', type: 'text', content: t('teams.ai_transfer_not_found') };
+            return createCard(activeTeam, { transferId: transfer.id, accept: args.accept === true }, t('teams.ai_transfer_response', { values: { choice: args.accept ? t('teams.accept') : t('teams.reject') } }));
+        }
+        case 'cancel_transfer': {
+            const transfer = state.transfers.find(item => item.id === args.transfer_id && item.requested_by === actor.id);
+            if (!transfer) return { role: 'assistant', type: 'text', content: t('teams.ai_transfer_not_found') };
+            return createCard(activeTeam, { transferId: transfer.id }, state.tasks.find(item => item.id === transfer.task_id)?.title);
+        }
+        case 'add_comment':
+            if (!task) return { role: 'assistant', type: 'text', content: t('teams.ai_task_not_found') };
+            if (!String(args.comment || '').trim()) return { role: 'assistant', type: 'text', content: t('teams.ai_comment_required') };
+            return createCard(activeTeam, { taskId: task.id, comment: String(args.comment).trim() }, `${task.title}\n${String(args.comment).trim()}`);
+        case 'remove_member':
+            if (!member(args.member_id) || args.member_id === state.user.id || member(args.member_id).role === 'leader') {
+                return { role: 'assistant', type: 'text', content: t('teams.ai_member_not_found') };
+            }
+            return createCard(activeTeam, { memberId: args.member_id }, member(args.member_id).display_name);
+        case 'transfer_leadership':
+            if (!member(args.member_id) || args.member_id === state.user.id) return { role: 'assistant', type: 'text', content: t('teams.ai_member_not_found') };
+            return createCard(activeTeam, { memberId: args.member_id }, member(args.member_id).display_name);
+        case 'leave_team':
+            if (activeTeam.role === 'leader') return { role: 'assistant', type: 'text', content: t('teams.ai_leader_leave_denied') };
+            return createCard(activeTeam, {});
+        default:
+            return { role: 'assistant', type: 'text', content: t('teams.ai_action_unknown') };
+    }
+}
+
 async function confirmAiMutation(title, message, isCurrent = captureAiOperationGuard()) {
     if (!isCurrent()) return false;
     const { showConfirm } = await import('./modal.js');
@@ -2714,6 +2924,11 @@ async function executeNativeToolCall(toolCall, userText, config, assistantContex
         return await runNativeNotesAction(args, isCurrent);
     }
 
+    if (toolCall.name === 'workplan_team_action') {
+        progress('task_processing');
+        return await runNativeTeamAction(args, isCurrent);
+    }
+
     if (toolCall.name === 'workplan_project_action') {
         progress('task_processing');
         const source = normalizeNativeProjectSource(args.source, assistantContext.source);
@@ -2851,7 +3066,7 @@ ${supportsNative ? '' : '当前连接未提供原生工具，不能查询应用�
                     current.source = args.source;
                     current.items = args.source === 'templates' ? state.templates : args.source === 'scheduled' ? state.scheduledTasks : state.tasks;
                 }
-                if (['workplan_project_action', 'workplan_notes_action', 'workplan_worklog_action'].includes(call.name)) applicationData = true;
+                if (['workplan_project_action', 'workplan_notes_action', 'workplan_worklog_action', 'workplan_team_action'].includes(call.name)) applicationData = true;
                 const result = await executeNativeToolCall(call, text, { ...config, isCurrent, rawToolResults: true }, current,
                     get(settingsStore).localFileConfig?.requireConfirmation ?? true, () => {}, allowFiles);
                 if (call.name === 'workplan_local_file') rememberFile(args, result);

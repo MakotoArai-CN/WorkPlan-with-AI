@@ -26,6 +26,7 @@ mock.module('@tauri-apps/api/core', () => ({ invoke: async (command, args) => {
 mock.module('../src/lib/utils/runtime.js', () => ({ isTauriRuntime: true, isAndroidRuntime: () => false }));
 const { encrypt, hashPassword } = await import('../src/lib/utils/crypto.js');
 const { passwordsStore } = await import('../src/lib/stores/passwords.js');
+const { classifyImport, buildImportPlan, RESOLUTION } = await import('../src/lib/utils/password-import-merge.js');
 const { ensureVaultEntryKey, encryptVaultPayload, decryptVaultPayload } = await import('../src/lib/utils/vault-entry.js');
 
 const MASTER = 'my-master-password-2026';
@@ -87,6 +88,79 @@ describe('v4 vault at rest', () => {
         expect(currentEntry().category).toBe('Home devices');
         expect(passwordsStore.getPortableSyncPayload().categories).toContain('Home devices');
         expect(JSON.parse(localStorage.getItem('workplan_passwords_settings')).categories).toContain('Home devices');
+    });
+
+    test('incremental import encrypts changed secrets and can undo the import', async () => {
+        const current = passwordsStore.getDecryptedPasswords()[0];
+        const classification = classifyImport([current], [{
+            title: current.title,
+            username: current.username,
+            password: ['rotated', 'password', 'value'].join('-'),
+            url: current.url,
+            category: current.category,
+            notes: current.notes
+        }]);
+        const plan = buildImportPlan(classification, { [classification.items[0].key]: RESOLUTION.USE_IMPORTED });
+        expect(passwordsStore.applyImportPlan({ ...plan, source: 'functional-test' })).toMatchObject({ success: true, updated: 1 });
+        await flush();
+        expect(passwordsStore.getDecryptedPasswords()[0].password).toBe(['rotated', 'password', 'value'].join('-'));
+        expect(localStorage.getItem('workplan_passwords')).not.toContain(['rotated', 'password', 'value'].join('-'));
+        expect(passwordsStore.undoLastImport()).toBe(true);
+        await flush();
+        expect(passwordsStore.getDecryptedPasswords()[0].password).toBe(current.password);
+    });
+
+    test('incremental import refuses undo after a later edit', async () => {
+        const current = passwordsStore.getDecryptedPasswords()[0];
+        const classification = classifyImport([current], [{
+            title: current.title,
+            username: current.username,
+            password: ['rotated', 'password', 'value'].join('-'),
+            url: current.url,
+            category: current.category,
+            notes: current.notes
+        }]);
+        const plan = buildImportPlan(classification, { [classification.items[0].key]: RESOLUTION.USE_IMPORTED });
+        passwordsStore.applyImportPlan(plan);
+        passwordsStore.updatePassword(current.id, { notes: 'preserve this later edit' });
+        expect(passwordsStore.undoLastImport()).toBe(false);
+        expect(passwordsStore.getDecryptedPasswords()[0].notes).toBe('preserve this later edit');
+    });
+
+    test('failed and no-op imports preserve the previous undo point', () => {
+        const original = passwordsStore.getDecryptedPasswords();
+        const plan = { add: [{ ...original[0], title: 'Imported' }] };
+        passwordsStore.applyImportPlan(plan);
+        const persisted = localStorage.getItem('workplan_passwords');
+        const write = localStorage.setItem;
+        try {
+            localStorage.setItem = (key, value) => {
+                if (key === 'workplan_passwords_settings') throw Error('storage full');
+                write(key, value);
+            };
+            expect(() => passwordsStore.applyImportPlan(plan)).toThrow('storage full');
+        } finally { localStorage.setItem = write; }
+        expect(localStorage.getItem('workplan_passwords')).toBe(persisted);
+        expect(passwordsStore.getDecryptedPasswords()).toHaveLength(2);
+        passwordsStore.applyImportPlan({ skipped: 1 });
+        expect(passwordsStore.undoLastImport()).toBe(true);
+        expect(passwordsStore.getDecryptedPasswords()).toEqual(original);
+    });
+
+    test('keep-both identity survives lock, reload and unlock without exposing its title at rest', async () => {
+        const local = passwordsStore.getDecryptedPasswords();
+        const incoming = [{ ...local[0], password: crypto.randomUUID() }];
+        const comparison = classifyImport(local, incoming);
+        const key = comparison.items[0].key;
+        passwordsStore.applyImportPlan(buildImportPlan(comparison, { [key]: RESOLUTION.KEEP_BOTH }));
+        expect(localStorage.getItem('workplan_passwords')).not.toContain(key);
+        passwordsStore.lock();
+        expect(passwordsStore.undoLastImport()).toBe(false);
+        passwordsStore.load();
+        expect(await passwordsStore.unlock(MASTER)).toBe(true);
+        const repeated = classifyImport(passwordsStore.getDecryptedPasswords(), incoming);
+        expect(repeated.summary.identical).toBe(1);
+        expect(repeated.summary.choices).toBe(0);
     });
 
     test('imports and cloud replacement keep custom categories filterable and durable', async () => {
