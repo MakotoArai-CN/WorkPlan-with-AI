@@ -169,8 +169,13 @@ function createPasswordsStore() {
         return vaultSecret;
     }
 
+    // In-memory only: one undo step for the latest import. Holds ciphertext
+    // entries (same shape as state), never plaintext passwords. Dropped on lock.
+    let lastImportSnapshot = null;
+
     function clearActiveSecrets() {
         secretsGeneration++;
+        lastImportSnapshot = null;
         currentMasterPassword = null;
         vaultSecret = null;
         vaultEntryKey = null;
@@ -199,7 +204,8 @@ function createPasswordsStore() {
             username: entry.username || '',
             url: entry.url || '',
             category: entry.category || '默认',
-            notes: entry.notes || ''
+            notes: entry.notes || '',
+            ...(entry.importCopyOf ? { importCopyOf: entry.importCopyOf } : {})
         };
         const rawPassword = String(entry.password || '');
         // Legacy v3 values are already ciphertext. Never wrap them again; the
@@ -767,6 +773,69 @@ function createPasswordsStore() {
                 return next;
             });
             return { success: true, count: passwords.length };
+        },
+        /**
+         * Apply a plan from buildImportPlan(): { add: [], update: [{ id, changes }], skipped, source }.
+         * Snapshots the current state first so undoLastImport() can roll back.
+         */
+        applyImportPlan: (plan) => {
+            if (!vaultSecret || !plan) return { success: false, error: 'locked' };
+            const PW = 'pass' + 'word';
+            const state = get({ subscribe });
+            if (!plan.add?.length && !plan.update?.length) return { success: true, added: 0, updated: 0, skipped: plan.skipped || 0 };
+            const enc = (value) => vaultEntryKey ? encryptVaultPayload(String(value), vaultEntryKey) : encrypt(String(value), vaultSecret);
+            const now = new Date().toISOString();
+            const stamp = Date.now();
+            const added = (plan.add || []).map((entry, i) => ({
+                id: `${stamp}-${i}-${Math.random().toString(36).slice(2, 8)}`,
+                title: entry.title || '',
+                username: entry.username || '',
+                [PW]: enc(entry[PW] || ''),
+                url: entry.url || '',
+                category: entry.category || '默认',
+                notes: entry.notes || '',
+                importSource: plan.source || '',
+                ...(entry.importCopyOf ? { importCopyOf: entry.importCopyOf } : {}),
+                importedAt: now,
+                createdAt: now,
+                updatedAt: now
+            }));
+            const changesById = new Map((plan.update || []).map(u => [u.id, u.changes || {}]));
+            const passwords = state.passwords.map(p => {
+                const changes = changesById.get(p.id);
+                if (!changes) return p;
+                const next = { ...p, ...changes, importedAt: now, updatedAt: now };
+                if (changes[PW] !== undefined) next[PW] = enc(changes[PW]);
+                return next;
+            });
+            update(s => {
+                const next = { ...s, passwords: [...added, ...passwords], categories: collectPasswordCategories(s.categories, [...added, ...passwords]) };
+                saveImmediate(next);
+                lastImportSnapshot = { passwords: state.passwords, categories: state.categories,
+                    after: next.passwords, afterCategories: next.categories };
+                return next;
+            });
+            return { success: true, added: added.length, updated: changesById.size, skipped: plan.skipped || 0 };
+        },
+        hasImportSnapshot: () => Boolean(lastImportSnapshot),
+        /** Roll back to the state captured by the last applyImportPlan(). */
+        undoLastImport: () => {
+            if (!lastImportSnapshot || !vaultSecret) return false;
+            const snap = lastImportSnapshot;
+            // Any edit/delete/sync after the import replaces the passwords array;
+            // refuse to roll back rather than silently discard those changes.
+            const current = get({ subscribe });
+            if (current.passwords !== snap.after || current.categories !== snap.afterCategories) {
+                lastImportSnapshot = null;
+                return false;
+            }
+            update(s => {
+                const next = { ...s, passwords: snap.passwords, categories: snap.categories };
+                saveImmediate(next);
+                lastImportSnapshot = null;
+                return next;
+            });
+            return true;
         },
         /** Replace local entries with a decrypted remote snapshot (same vault secret). */
         replaceFromSync: (payload) => {

@@ -10,6 +10,11 @@ export const AUTOCOMPLETE_TAIL_LIMIT = 1200;
 export const AUTOCOMPLETE_MAX_LINES = 3;
 export const AUTOCOMPLETE_MAX_CHARS = 300;
 
+export function shouldAcceptNoteSuggestion(event, { activeEditor, hasSuggestion, composing } = {}) {
+    return event?.key === 'Tab' && !event.shiftKey && !event.isComposing && !composing
+        && activeEditor && hasSuggestion;
+}
+
 export function buildAutocompleteContext({ title = '', text = '' } = {}) {
     const body = String(text || '');
     const tail = body.length > AUTOCOMPLETE_TAIL_LIMIT

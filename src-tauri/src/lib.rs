@@ -50,6 +50,8 @@ static CLOSE_TO_QUIT: AtomicBool = AtomicBool::new(false);
 /// able to call that command — including a model-generated execution plan — could read
 /// any file on disk. The backend now only reads back what it handed out.
 static PICKED_FILE_GRANTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static OPENED_BACKUP_GRANTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static PENDING_BACKUP_OPENS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// Stable root for relative paths and the default search location. The process
 /// CWD is wrong for this: an autostarted app can inherit `System32` as its CWD,
@@ -232,6 +234,112 @@ struct LocalTextFilePayload {
     content: String,
     size: usize,
     truncated: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenedBackupFile {
+    path: String,
+    name: String,
+    kind: String,
+    content: Option<String>,
+}
+
+fn normalize_opened_backup_path(path: &str) -> Result<PathBuf, String> {
+    let candidate = PathBuf::from(path);
+    if !candidate.extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("wpb")) {
+        return Err("只支持 WorkPlan .wpb 备份文件".to_string());
+    }
+    let canonical = fs::canonicalize(&candidate).map_err(|e| format!("无法访问备份文件: {e}"))?;
+    if !canonical.is_file() {
+        return Err("备份路径不是文件".to_string());
+    }
+    Ok(canonical)
+}
+
+fn classify_opened_backup_bytes(bytes: &[u8]) -> Result<(String, Option<String>), String> {
+    if local_db::is_local_backup_bytes(bytes) {
+        return Ok(("localDatabase".to_string(), None));
+    }
+    let text = String::from_utf8(bytes.to_vec()).map_err(|_| "备份文件编码无效".to_string())?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| "不支持此备份格式或文件已损坏".to_string())?;
+    match value.get("format").and_then(serde_json::Value::as_str) {
+        Some("workplan-secure-backup") => Ok(("encryptedPackage".to_string(), Some(text))),
+        Some("workplan-local-db") => Ok(("localDatabase".to_string(), None)),
+        _ => Err("不支持此 WorkPlan 备份格式".to_string()),
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn queue_opened_backup(app: &tauri::AppHandle, path: &str) -> bool {
+    let Ok(path) = normalize_opened_backup_path(path) else { return false; };
+    let label = path.to_string_lossy().to_string();
+    if let Ok(mut guard) = PENDING_BACKUP_OPENS.lock() {
+        let pending = guard.get_or_insert_with(Vec::new);
+        if !pending.contains(&label) {
+            pending.push(label);
+        }
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit("backup-open-request", ());
+    true
+}
+
+pub(crate) fn is_opened_backup_granted(path: &str) -> Result<String, String> {
+    let canonical = normalize_opened_backup_path(path)?;
+    let label = canonical.to_string_lossy().to_string();
+    let granted = OPENED_BACKUP_GRANTS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|grants| grants.contains(&label)))
+        .unwrap_or(false);
+    if !granted {
+        return Err("备份文件未通过系统打开授权".to_string());
+    }
+    Ok(label)
+}
+
+pub(crate) fn revoke_opened_backup_grant(path: &str) {
+    if let Ok(mut guard) = OPENED_BACKUP_GRANTS.lock() {
+        if let Some(grants) = guard.as_mut() {
+            grants.remove(path);
+        }
+    }
+}
+
+#[tauri::command]
+fn take_pending_backup_open() -> Option<String> {
+    let path = PENDING_BACKUP_OPENS.lock().ok().and_then(|mut guard| {
+        guard.as_mut().and_then(|pending| if pending.is_empty() { None } else { Some(pending.remove(0)) })
+    })?;
+    OPENED_BACKUP_GRANTS.lock().ok()?.get_or_insert_with(HashSet::new).insert(path.clone());
+    Some(path)
+}
+
+#[tauri::command]
+fn revoke_opened_backup(path: String) {
+    revoke_opened_backup_grant(&path);
+}
+
+#[tauri::command]
+fn read_opened_backup(path: String) -> Result<OpenedBackupFile, String> {
+    let canonical = PathBuf::from(is_opened_backup_granted(&path)?);
+    let size = fs::metadata(&canonical).map_err(|e| e.to_string())?.len();
+    if size > 64 * 1024 * 1024 {
+        return Err("备份文件超过 64MB".to_string());
+    }
+    let bytes = fs::read(&canonical).map_err(|e| format!("读取备份文件失败: {e}"))?;
+    let (kind, content) = classify_opened_backup_bytes(&bytes)?;
+    let name = canonical.file_name().and_then(|value| value.to_str()).unwrap_or("WorkPlan.wpb").to_string();
+    Ok(OpenedBackupFile {
+        path: canonical.to_string_lossy().to_string(),
+        name,
+        kind,
+        content,
+    })
 }
 
 #[derive(Serialize)]
@@ -1367,6 +1475,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn backup_dispatch_checks_format_signatures_and_json_identity() {
+        assert_eq!(classify_opened_backup_bytes(b"WPBP2payload").unwrap(), ("localDatabase".into(), None));
+        assert_eq!(classify_opened_backup_bytes(b"WPDB2payload").unwrap(), ("localDatabase".into(), None));
+        let encrypted = br#"{"format":"workplan-secure-backup","version":2}"#;
+        assert_eq!(classify_opened_backup_bytes(encrypted).unwrap(), ("encryptedPackage".into(), Some(String::from_utf8(encrypted.to_vec()).unwrap())));
+        assert_eq!(classify_opened_backup_bytes(br#"{"format":"workplan-local-db","version":1}"#).unwrap(), ("localDatabase".into(), None));
+        assert!(classify_opened_backup_bytes(b"not a backup").is_err());
+        assert!(classify_opened_backup_bytes(br#"{"format":"other"}"#).is_err());
+    }
+
+    #[test]
     fn sanitize_download_filename_keeps_plain_names() {
         assert_eq!(sanitize_download_filename("report.md").unwrap(), "report.md");
         assert_eq!(
@@ -1628,7 +1747,10 @@ pub fn run() {
             local_db::local_db_backup,
             local_db::local_db_restore,
             local_db::local_db_open_folder,
-            local_db::local_db_recover
+            local_db::local_db_recover,
+            take_pending_backup_open,
+            read_opened_backup,
+            revoke_opened_backup
             ];
             move |invoke| {
                 let webview = invoke.message.webview_ref();
@@ -1642,8 +1764,22 @@ pub fn run() {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            for path in args.into_iter().skip(1) {
+                let candidate = PathBuf::from(&cwd).join(path);
+                queue_opened_backup(app, &candidate.to_string_lossy());
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .setup(|app| {
+            for path in std::env::args_os().skip(1) {
+                if let Some(path) = path.to_str() { queue_opened_backup(app.handle(), path); }
+            }
             match default_workspace_root(app.handle()) {
                 Ok(root) => set_workspace_root(root),
                 Err(error) => {
@@ -1732,6 +1868,14 @@ pub fn run() {
             .build(tauri::generate_context!())
             .expect("error while building tauri application")
             .run(|app_handle, event| {
+                #[cfg(target_os = "macos")]
+                if let RunEvent::Opened { urls } = &event {
+                    for url in urls {
+                        if let Ok(path) = url.to_file_path() {
+                            queue_opened_backup(app_handle, &path.to_string_lossy());
+                        }
+                    }
+                }
                 if let RunEvent::WindowEvent {
                     label,
                     event: WindowEvent::CloseRequested { api, .. },

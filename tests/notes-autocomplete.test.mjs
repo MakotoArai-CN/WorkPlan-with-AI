@@ -1,5 +1,21 @@
 import { describe, test, expect } from 'bun:test';
-import { buildAutocompleteContext, normalizeSuggestion } from '../src/lib/utils/notes-autocomplete.js';
+import { buildAutocompleteContext, normalizeSuggestion, shouldAcceptNoteSuggestion } from '../src/lib/utils/notes-autocomplete.js';
+
+describe('Tab suggestion acceptance', () => {
+    const state = { activeEditor: true, hasSuggestion: true, composing: false };
+
+    test('accepts a suggestion only from the active editor', () => {
+        expect(shouldAcceptNoteSuggestion({ key: 'Tab' }, state)).toBe(true);
+        expect(shouldAcceptNoteSuggestion({ key: 'Tab' }, { ...state, activeEditor: false })).toBe(false);
+        expect(shouldAcceptNoteSuggestion({ key: 'Tab' }, { ...state, hasSuggestion: false })).toBe(false);
+    });
+
+    test('does not intercept Shift+Tab, IME input or composition', () => {
+        expect(shouldAcceptNoteSuggestion({ key: 'Tab', shiftKey: true }, state)).toBe(false);
+        expect(shouldAcceptNoteSuggestion({ key: 'Tab', isComposing: true }, state)).toBe(false);
+        expect(shouldAcceptNoteSuggestion({ key: 'Tab' }, { ...state, composing: true })).toBe(false);
+    });
+});
 
 describe('autocomplete context', () => {
     test('encodes role-like note content as JSON data without creating prompt instructions', () => {

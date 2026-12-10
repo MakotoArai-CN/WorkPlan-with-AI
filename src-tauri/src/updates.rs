@@ -54,7 +54,7 @@ pub async fn fetch_release(version: Option<&str>) -> Result<Value, String> {
     }
 }
 
-async fn fetch_api_release(version: Option<&str>) -> Result<Value, String> {
+pub(crate) async fn fetch_api_release(version: Option<&str>) -> Result<Value, String> {
     let endpoint = match version {
         Some(version) if version_parts(version).is_some() => format!("https://api.github.com/repos/MakotoArai-CN/WorkPlan-with-AI/releases/tags/v{version}"),
         Some(_) => return Err("Invalid update version".into()),

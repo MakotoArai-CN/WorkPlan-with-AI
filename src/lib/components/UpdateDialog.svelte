@@ -75,7 +75,10 @@
                         {#if $updateDownload.savedPath}
                             <p class="text-xs break-all text-slate-500">{$updateDownload.savedPath}</p>
                         {/if}
-                        <p role="status" class="text-xs text-slate-500">{$_($updateDownload.stage === 'opening' ? 'settings.update_installing' : $updateDownload.stage === 'handoff' ? 'settings.update_handoff' : 'settings.update_install_hint')}</p>
+                        <p role="status" class="text-xs text-slate-500">{$_($updateDownload.stage === 'opening' && $updateDownload.msiCacheVersion ? 'settings.update_msi_recovering' : $updateDownload.stage === 'opening' ? 'settings.update_installing' : $updateDownload.stage === 'handoff' ? 'settings.update_handoff' : 'settings.update_install_hint')}</p>
+                        {#if $updateDownload.msiCacheVersion && $updateDownload.stage === 'ready'}
+                            <p class="text-sm">{$_('settings.update_msi_cache_missing', { values: { version: $updateDownload.msiCacheVersion } })}</p>
+                        {/if}
                         {#if $updateDownload.installation}
                             <p class="text-xs text-slate-500">{$_('settings.update_installation_type')}: {$updateDownload.installation.kind === 'unknown' ? $_('settings.update_installation_unknown') : $updateDownload.installation.kind.toUpperCase()}</p>
                         {/if}
@@ -100,7 +103,7 @@
                 <button on:click={cancelUpdateDownload} disabled={$updateDownload.stage === 'canceling'} class="px-4 py-2 rounded-xl text-sm bg-slate-100 dark:bg-slate-700 disabled:opacity-50">{$_('common.cancel')}</button>
             {:else if showDownload && ['ready', 'opening', 'handoff'].includes($updateDownload.stage)}
                 {#if $updateDownload.installation?.automatic}
-                    <button on:click={openDownloadedUpdate} disabled={$updateDownload.stage !== 'ready'} class="px-4 py-2 rounded-xl text-sm bg-blue-600 text-white disabled:opacity-50">{$_('settings.update_install_now')}</button>
+                    <button on:click={openDownloadedUpdate} disabled={$updateDownload.stage !== 'ready'} class="px-4 py-2 rounded-xl text-sm bg-blue-600 text-white disabled:opacity-50">{$_($updateDownload.msiCacheVersion ? 'settings.update_msi_recover' : 'settings.update_install_now')}</button>
                 {/if}
                 {#if !$updateDownload.downloadOnly || $updateDownload.installation}
                 <button on:click={() => openDownloadedUpdate(true)} disabled={$updateDownload.stage !== 'ready'} class="px-4 py-2 rounded-xl text-sm bg-blue-600 text-white disabled:opacity-50">{$_('settings.update_open_package')}</button>

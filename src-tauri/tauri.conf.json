@@ -34,6 +34,22 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": [
+          "wpb"
+        ],
+        "name": "WorkPlan Backup",
+        "description": "Encrypted WorkPlan backup",
+        "mimeType": "application/vnd.workplan.backup",
+        "exportedType": {
+          "identifier": "com.makotoarai.workplan.backup",
+          "conformsTo": [
+            "public.data"
+          ]
+        }
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -48,7 +64,10 @@
       "developmentTeam": ""
     },
     "windows": {
-      "wix": null,
+      "wix": {
+        "bannerPath": "installer-art/wix-banner.bmp",
+        "dialogImagePath": "installer-art/wix-dialog.bmp"
+      },
       "nsis": {
         "headerImage": "installer-art/header.bmp",
         "sidebarImage": "installer-art/sidebar.bmp",

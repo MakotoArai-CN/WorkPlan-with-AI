@@ -65,6 +65,40 @@ test('failed saves, rejected authorization and failed installers never request e
     `);
 });
 
+test('missing MSI cache requires a separate confirmation before repairing or exiting', () => {
+    scenario(`
+        install=async args=>{
+            assert.equal(args.repairMsiCache,false);
+            return {msi_cache_missing:true,installed_version:'0.5.30'};
+        };
+        await begin('msi');
+        assert.deepEqual(events,['save','install']);
+        assert.equal(get(api.updateDownload).stage,'ready');
+        assert.equal(get(api.updateDownload).msiCacheVersion,'0.5.30');
+        events.length=0;
+        install=async args=>{
+            assert.equal(args.repairMsiCache,true);
+            throw Error('Original package mismatch');
+        };
+        await api.openDownloadedUpdate();
+        assert.deepEqual(events,['save','install']);
+        assert.equal(get(api.updateDownload).error,'Original package mismatch');
+        assert.equal(get(api.updateDownload).stage,'ready');
+        events.length=0;
+        install=async()=>({canceled:true});
+        await api.openDownloadedUpdate();
+        assert.deepEqual(events,['save','install']);
+        assert.equal(get(api.updateDownload).canceled,true);
+        events.length=0;
+        install=async args=>{
+            assert.equal(args.repairMsiCache,true);
+            return {opened:true,exit_required:true};
+        };
+        await api.openDownloadedUpdate();
+        assert.deepEqual(events,['save','install','save','handoff']);
+    `);
+});
+
 test('manual fallback preserves the package and command, opens only on request, and flushes before opening', () => {
     scenario(`
         await begin('unknown',false);

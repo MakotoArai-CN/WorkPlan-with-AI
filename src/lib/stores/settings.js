@@ -60,6 +60,7 @@ function getInitialSettings() {
             enableCharts: true,
             enableAiChatTools: true,
             enableAiExecutionNotification: true,
+            enableTeams: false,
             enableOvertime: false,
             overtimeConfig: { ...DEFAULT_OVERTIME_CONFIG },
             syncNotes: false,
@@ -95,6 +96,7 @@ function getInitialSettings() {
                 enableCharts: parsed.enableCharts ?? true,
                 enableAiChatTools: parsed.enableAiChatTools ?? true,
                 enableAiExecutionNotification: parsed.enableAiExecutionNotification ?? true,
+                enableTeams: parsed.enableTeams === true,
                 enableOvertime: parsed.enableOvertime ?? false,
                 overtimeConfig: normalizeOvertimeConfig(parsed.overtimeConfig || {}),
                 syncNotes: parsed.syncNotes === true,
@@ -141,6 +143,7 @@ function getDefaultSettings() {
         enableCharts: true,
         enableAiChatTools: true,
         enableAiExecutionNotification: true,
+        enableTeams: false,
         enableOvertime: false,
         overtimeConfig: { ...DEFAULT_OVERTIME_CONFIG },
         closeToQuit: false,
@@ -171,6 +174,7 @@ function createSettingsStore() {
             enableCharts: state.enableCharts,
             enableAiChatTools: state.enableAiChatTools,
             enableAiExecutionNotification: state.enableAiExecutionNotification,
+            enableTeams: state.enableTeams === true,
             enableOvertime: state.enableOvertime,
             overtimeConfig: state.overtimeConfig,
             syncNotes: state.syncNotes === true,
@@ -375,6 +379,11 @@ function createSettingsStore() {
         }),
         toggleOvertime: () => update(s => {
             const newState = { ...s, enableOvertime: !s.enableOvertime };
+            save(newState);
+            return newState;
+        }),
+        setTeamsEnabled: (value) => update(s => {
+            const newState = { ...s, enableTeams: value === true };
             save(newState);
             return newState;
         }),

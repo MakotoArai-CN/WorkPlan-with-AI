@@ -27,6 +27,21 @@
     } from "../utils/database-providers.js";
     import { isAndroidRuntime, isWebDemo } from "../utils/runtime.js";
 
+    const settingsCategories = [
+        { id: 'settings-appearance', key: 'settings.category_appearance', icon: 'ph-palette' },
+        { id: 'settings-productivity', key: 'settings.category_productivity', icon: 'ph-chart-line-up' },
+        { id: 'settings-collaboration', key: 'settings.category_collaboration', icon: 'ph-users-three' },
+        { id: 'settings-data', key: 'settings.category_data', icon: 'ph-database' },
+        { id: 'settings-ai', key: 'settings.category_ai', icon: 'ph-sparkle' },
+        { id: 'settings-app', key: 'settings.category_app', icon: 'ph-sliders-horizontal' },
+        { id: 'settings-about', key: 'settings.category_about', icon: 'ph-info' }
+    ];
+
+    function jumpToSettingsCategory(id) {
+        const reduced = $settingsStore.reduceAnimations || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        document.getElementById(id)?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'start' });
+    }
+
     let isAndroid = false;
 
     let checkingUpdate = false;
@@ -205,14 +220,6 @@
         } else {
             showToast({ message: t('settings.sync_done'), type: 'success' });
         }
-    }
-
-    function handleVaultwardenImported(items) {
-        const count = passwordsStore.addPasswordsBatch(items);
-        showToast({
-            message: get(_)('passwords.vaultwarden_imported', { values: { count } }),
-            type: count > 0 ? 'success' : 'warning'
-        });
     }
 
     function handleVaultwardenPushed(result) {
@@ -520,7 +527,19 @@
         class="flex-1 overflow-y-auto p-4 md:p-6 space-y-4 md:space-y-6 overscroll-contain pb-32 md:pb-40 min-h-0"
         style="-webkit-overflow-scrolling: touch;"
     >
+        <nav aria-label={$_('settings.categories')} class="sticky top-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-700">
+            <div class="flex gap-2 overflow-x-auto">
+                {#each settingsCategories as category}
+                    <button type="button" on:click={() => jumpToSettingsCategory(category.id)}
+                        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
+                        <i class={`ph ${category.icon}`}></i>{$_(category.key)}
+                    </button>
+                {/each}
+            </div>
+        </nav>
+
         <!-- 外观设置 -->
+        <div id="settings-appearance" class="scroll-mt-16 space-y-4 md:space-y-6">
         <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
             <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                 <i class="ph ph-palette text-lg"></i> {$_('settings.appearance')}
@@ -625,7 +644,9 @@
                 </div>
             </div>
         </div>
+        </div>
 
+        <div id="settings-productivity" class="scroll-mt-16 space-y-4 md:space-y-6">
         {#if $settingsStore.notificationAvailable}
             <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
                 <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
@@ -686,6 +707,49 @@
             </div>
         </div>
 
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                <i class="ph ph-chart-bar text-lg"></i> {$_('settings.charts')}
+            </div>
+            <div class="p-4 md:p-6 space-y-4">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.show_charts')}</div>
+                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.charts_desc') || ''}</div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={$settingsStore.enableCharts}
+                            on:change={settingsStore.toggleCharts}
+                            class="sr-only peer"
+                        />
+                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+                    </label>
+                </div>
+            </div>
+        </div>
+        </div>
+
+        <div id="settings-collaboration" class="scroll-mt-16 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                <i class="ph ph-users-three text-lg"></i> {$_('settings.category_collaboration')}
+            </div>
+            <div class="p-4 md:p-6 flex items-center justify-between gap-4">
+                <div>
+                    <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.teams_enabled')}</div>
+                    <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.teams_enabled_desc')}</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input type="checkbox" checked={$settingsStore.enableTeams} aria-label={$_('settings.teams_enabled')}
+                        on:change={(event) => settingsStore.setTeamsEnabled(event.currentTarget.checked)}
+                        class="sr-only peer" />
+                    <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+            </div>
+        </div>
+
+        <div id="settings-data" class="scroll-mt-16 space-y-4 md:space-y-6">
         <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
             <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                 <i class="ph ph-shield-check text-lg"></i> {$_('settings.secure_sync')}
@@ -772,7 +836,6 @@
                                 disabled={!$passwordsStore.isUnlocked}
                                 itemCount={$passwordsStore.isUnlocked ? $passwordsStore.passwords.length : 0}
                                 getItems={() => passwordsStore.getDecryptedPasswords()}
-                                onImported={handleVaultwardenImported}
                                 onPushed={handleVaultwardenPushed}
                             />
                         </div>
@@ -825,206 +888,6 @@
                     <i class="ph ph-info mt-0.5"></i>
                     <span>{$_('settings.sync_requires_db')}</span>
                 </div>
-            </div>
-        </div>
-
-        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
-            <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
-                <i class="ph ph-sparkle text-lg"></i> {$_('settings.ai_features')}
-            </div>
-            <div class="p-4 md:p-6 space-y-4">
-                <div class="flex items-center justify-between">
-                    <div>
-                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.ai_report')}</div>
-                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.ai_report_desc') || ''}</div>
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={$settingsStore.enableAiSummary}
-                            on:change={settingsStore.toggleAiSummary}
-                            class="sr-only peer"
-                        />
-                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                    </label>
-                </div>
-                <div class="flex items-center justify-between">
-                    <div>
-                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base flex items-center gap-2">
-                            {$_('settings.ai_chat_tools')}
-                            <span class="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                                {$_('settings.experimental')}
-                            </span>
-                        </div>
-                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.ai_chat_tools_desc') || ''}</div>
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={$settingsStore.enableAiChatTools}
-                            on:change={settingsStore.toggleAiChatTools}
-                            class="sr-only peer"
-                        />
-                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-violet-600"></div>
-                    </label>
-                </div>
-                <div data-command-settings class="flex items-center justify-between gap-4">
-                    <div>
-                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.command_execution')}</div>
-                        <div id="command-execution-description" class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.command_execution_desc')}</div>
-                        {#if $commandExecutionStore.error}
-                            <div class="text-[10px] md:text-xs text-red-500">{$_('settings.command_execution_update_failed')}</div>
-                        {:else if $commandExecutionStore.loaded && !$commandExecutionStore.supported}
-                            <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.command_execution_unsupported')}</div>
-                        {/if}
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                        <input
-                            bind:this={commandExecutionInput}
-                            type="checkbox"
-                            role="switch"
-                            aria-label={$_('settings.command_execution')}
-                            aria-describedby="command-execution-description"
-                            checked={$commandExecutionStore.enabled}
-                            disabled={!$commandExecutionStore.loaded || !$commandExecutionStore.supported || $commandExecutionStore.loading}
-                            on:change={toggleCommandExecution}
-                            class="sr-only peer"
-                        />
-                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600 peer-disabled:opacity-50"></div>
-                    </label>
-                </div>
-                <div class="flex items-center justify-between">
-                    <div>
-                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">
-                            {$_('settings.ai_execution_notification')}
-                        </div>
-                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.ai_execution_notification_desc')}</div>
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={$settingsStore.enableAiExecutionNotification}
-                            on:change={settingsStore.toggleAiExecutionNotification}
-                            class="sr-only peer"
-                        />
-                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
-                    </label>
-                </div>
-                {#if !isWebDemo}
-                <div class="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-4">
-                    <div class="flex items-start justify-between gap-4">
-                        <div>
-                            <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">
-                                {$_('settings.local_files')}
-                            </div>
-                            <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400 leading-6">
-                                {$_('settings.local_files_desc')}
-                            </div>
-                        </div>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={$settingsStore.localFileConfig?.enabled}
-                                on:change={(e) => updateLocalFileField('enabled', e.target.checked)}
-                                class="sr-only peer"
-                            />
-                            <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-fuchsia-600"></div>
-                        </label>
-                    </div>
-
-                    {#if $settingsStore.localFileConfig?.enabled}
-                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 p-3 space-y-3">
-                            <div>
-                                <div class="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                                    {$_('settings.workspace_root')}
-                                </div>
-                                <div class="mt-1 text-xs font-mono break-all text-slate-600 dark:text-slate-300">
-                                    {$settingsStore.workspaceRoot || $_('settings.workspace_unknown')}
-                                </div>
-                            </div>
-                            <div class="flex items-center justify-between gap-4">
-                                <div>
-                                    <div class="font-bold text-sm text-slate-700 dark:text-slate-200">
-                                        {$_('settings.local_files_confirm')}
-                                    </div>
-                                    <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">
-                                        {$_('settings.local_files_confirm_desc')}
-                                    </div>
-                                </div>
-                                <label class="relative inline-flex items-center cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={$settingsStore.localFileConfig?.requireConfirmation}
-                                        on:change={(e) => updateLocalFileField('requireConfirmation', e.target.checked)}
-                                        class="sr-only peer"
-                                    />
-                                    <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
-                                </label>
-                            </div>
-                            <div class="space-y-2">
-                                <div class="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                                    {$_('settings.trusted_directories')}
-                                </div>
-                                {#if isMobile}
-                                    <button
-                                        on:click={browseTrustedDirectory}
-                                        class="w-full h-11 px-4 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-sm font-bold flex items-center justify-center gap-2"
-                                    >
-                                        <i class="ph ph-folder-open text-lg"></i>
-                                        通过系统授权目录
-                                    </button>
-                                {:else}
-                                    <div class="flex gap-2">
-                                        <input
-                                            bind:value={trustedDirectoryInput}
-                                            type="text"
-                                            placeholder={$_('settings.trusted_directories_placeholder')}
-                                            on:keydown={(e) => e.key === 'Enter' && addTrustedDirectory()}
-                                            class="flex-1 border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-fuchsia-400 font-mono"
-                                        />
-                                        <button
-                                            on:click={browseTrustedDirectory}
-                                            class="h-11 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-bold border border-slate-200"
-                                            title={$_('settings.browse') || 'Browse'}
-                                        >
-                                            <i class="ph ph-folder-open text-lg"></i>
-                                        </button>
-                                        <button
-                                            on:click={addTrustedDirectory}
-                                            class="h-11 px-4 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-sm font-bold"
-                                        >
-                                            {$_('common.add')}
-                                        </button>
-                                    </div>
-                                {/if}
-                                <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400 leading-6">
-                                    {$_('settings.trusted_directories_desc')}
-                                </div>
-                                <div class="space-y-2">
-                                    {#each $settingsStore.localFileConfig?.trustedDirectories || [] as directory}
-                                        <div class="flex items-start gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5">
-                                            <div class="flex-1 min-w-0 text-xs font-mono break-all text-slate-600 dark:text-slate-300">
-                                                {directory}
-                                            </div>
-                                            <button
-                                                on:click={() => settingsStore.removeTrustedDirectory(directory)}
-                                                class="text-slate-400 hover:text-red-600 transition"
-                                                title={$_('common.delete')}
-                                            >
-                                                <i class="ph ph-x"></i>
-                                            </button>
-                                        </div>
-                                    {:else}
-                                        <div class="text-xs text-slate-400">
-                                            {$_('settings.trusted_directories_empty')}
-                                        </div>
-                                    {/each}
-                                </div>
-                            </div>
-                        </div>
-                    {/if}
-                </div>
-                {/if}
             </div>
         </div>
 
@@ -1225,31 +1088,221 @@
             </div>
         </div>
 
-        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
+        <VaultProtectionSettings />
+        <section class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-red-100 dark:border-red-900 overflow-hidden">
+            <div class="px-4 md:px-6 py-3 border-b border-red-50 dark:border-red-900 font-bold text-slate-700 dark:text-slate-200">{$_('settings.management')}</div>
+            <div class="p-4 md:p-6">
+                <button on:click={clearData} disabled={clearingData}
+                    class="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition disabled:opacity-50">
+                    <i class="ph ph-trash text-lg"></i> {clearingData ? $_('common.loading') : $_('settings.danger_zone')}
+                </button>
+            </div>
+        </section>
+        </div>
+
+        <div id="settings-ai" class="scroll-mt-16 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
             <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
-                <i class="ph ph-chart-bar text-lg"></i> {$_('settings.charts')}
+                <i class="ph ph-sparkle text-lg"></i> {$_('settings.ai_features')}
             </div>
             <div class="p-4 md:p-6 space-y-4">
                 <div class="flex items-center justify-between">
                     <div>
-                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.show_charts')}</div>
-                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.charts_desc') || ''}</div>
+                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.ai_report')}</div>
+                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.ai_report_desc') || ''}</div>
                     </div>
                     <label class="relative inline-flex items-center cursor-pointer">
                         <input
                             type="checkbox"
-                            checked={$settingsStore.enableCharts}
-                            on:change={settingsStore.toggleCharts}
+                            checked={$settingsStore.enableAiSummary}
+                            on:change={settingsStore.toggleAiSummary}
                             class="sr-only peer"
                         />
-                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
                     </label>
                 </div>
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base flex items-center gap-2">
+                            {$_('settings.ai_chat_tools')}
+                            <span class="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                                {$_('settings.experimental')}
+                            </span>
+                        </div>
+                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.ai_chat_tools_desc') || ''}</div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={$settingsStore.enableAiChatTools}
+                            on:change={settingsStore.toggleAiChatTools}
+                            class="sr-only peer"
+                        />
+                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-violet-600"></div>
+                    </label>
+                </div>
+                <div data-command-settings class="flex items-center justify-between gap-4">
+                    <div>
+                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">{$_('settings.command_execution')}</div>
+                        <div id="command-execution-description" class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.command_execution_desc')}</div>
+                        {#if $commandExecutionStore.error}
+                            <div class="text-[10px] md:text-xs text-red-500">{$_('settings.command_execution_update_failed')}</div>
+                        {:else if $commandExecutionStore.loaded && !$commandExecutionStore.supported}
+                            <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.command_execution_unsupported')}</div>
+                        {/if}
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input
+                            bind:this={commandExecutionInput}
+                            type="checkbox"
+                            role="switch"
+                            aria-label={$_('settings.command_execution')}
+                            aria-describedby="command-execution-description"
+                            checked={$commandExecutionStore.enabled}
+                            disabled={!$commandExecutionStore.loaded || !$commandExecutionStore.supported || $commandExecutionStore.loading}
+                            on:change={toggleCommandExecution}
+                            class="sr-only peer"
+                        />
+                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600 peer-disabled:opacity-50"></div>
+                    </label>
+                </div>
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">
+                            {$_('settings.ai_execution_notification')}
+                        </div>
+                        <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">{$_('settings.ai_execution_notification_desc')}</div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={$settingsStore.enableAiExecutionNotification}
+                            on:change={settingsStore.toggleAiExecutionNotification}
+                            class="sr-only peer"
+                        />
+                        <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                    </label>
+                </div>
+                {#if !isWebDemo}
+                <div class="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-4">
+                    <div class="flex items-start justify-between gap-4">
+                        <div>
+                            <div class="font-bold text-slate-700 dark:text-slate-200 text-sm md:text-base">
+                                {$_('settings.local_files')}
+                            </div>
+                            <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400 leading-6">
+                                {$_('settings.local_files_desc')}
+                            </div>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={$settingsStore.localFileConfig?.enabled}
+                                on:change={(e) => updateLocalFileField('enabled', e.target.checked)}
+                                class="sr-only peer"
+                            />
+                            <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-fuchsia-600"></div>
+                        </label>
+                    </div>
+
+                    {#if $settingsStore.localFileConfig?.enabled}
+                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 p-3 space-y-3">
+                            <div>
+                                <div class="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                                    {$_('settings.workspace_root')}
+                                </div>
+                                <div class="mt-1 text-xs font-mono break-all text-slate-600 dark:text-slate-300">
+                                    {$settingsStore.workspaceRoot || $_('settings.workspace_unknown')}
+                                </div>
+                            </div>
+                            <div class="flex items-center justify-between gap-4">
+                                <div>
+                                    <div class="font-bold text-sm text-slate-700 dark:text-slate-200">
+                                        {$_('settings.local_files_confirm')}
+                                    </div>
+                                    <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400">
+                                        {$_('settings.local_files_confirm_desc')}
+                                    </div>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={$settingsStore.localFileConfig?.requireConfirmation}
+                                        on:change={(e) => updateLocalFileField('requireConfirmation', e.target.checked)}
+                                        class="sr-only peer"
+                                    />
+                                    <div class="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+                                </label>
+                            </div>
+                            <div class="space-y-2">
+                                <div class="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                                    {$_('settings.trusted_directories')}
+                                </div>
+                                {#if isMobile}
+                                    <button
+                                        on:click={browseTrustedDirectory}
+                                        class="w-full h-11 px-4 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-sm font-bold flex items-center justify-center gap-2"
+                                    >
+                                        <i class="ph ph-folder-open text-lg"></i>
+                                        通过系统授权目录
+                                    </button>
+                                {:else}
+                                    <div class="flex gap-2">
+                                        <input
+                                            bind:value={trustedDirectoryInput}
+                                            type="text"
+                                            placeholder={$_('settings.trusted_directories_placeholder')}
+                                            on:keydown={(e) => e.key === 'Enter' && addTrustedDirectory()}
+                                            class="flex-1 border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-fuchsia-400 font-mono"
+                                        />
+                                        <button
+                                            on:click={browseTrustedDirectory}
+                                            class="h-11 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-bold border border-slate-200"
+                                            title={$_('settings.browse') || 'Browse'}
+                                        >
+                                            <i class="ph ph-folder-open text-lg"></i>
+                                        </button>
+                                        <button
+                                            on:click={addTrustedDirectory}
+                                            class="h-11 px-4 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-sm font-bold"
+                                        >
+                                            {$_('common.add')}
+                                        </button>
+                                    </div>
+                                {/if}
+                                <div class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400 leading-6">
+                                    {$_('settings.trusted_directories_desc')}
+                                </div>
+                                <div class="space-y-2">
+                                    {#each $settingsStore.localFileConfig?.trustedDirectories || [] as directory}
+                                        <div class="flex items-start gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5">
+                                            <div class="flex-1 min-w-0 text-xs font-mono break-all text-slate-600 dark:text-slate-300">
+                                                {directory}
+                                            </div>
+                                            <button
+                                                on:click={() => settingsStore.removeTrustedDirectory(directory)}
+                                                class="text-slate-400 hover:text-red-600 transition"
+                                                title={$_('common.delete')}
+                                            >
+                                                <i class="ph ph-x"></i>
+                                            </button>
+                                        </div>
+                                    {:else}
+                                        <div class="text-xs text-slate-400">
+                                            {$_('settings.trusted_directories_empty')}
+                                        </div>
+                                    {/each}
+                                </div>
+                            </div>
+                        </div>
+                    {/if}
+                </div>
+                {/if}
             </div>
         </div>
 
+
         {#if !isMobile && !isWebDemo}
-            <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div id="settings-app" class="scroll-mt-16 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
                 <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                     <i class="ph ph-power text-lg"></i> {$_('settings.startup')}
                 </div>
@@ -1301,7 +1354,7 @@
                 </div>
             </div>
         {:else}
-            <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
+            <div id="settings-app" class="scroll-mt-16 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
                 <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                     <i class="ph ph-arrow-u-up-left text-lg"></i> {$_('settings.back_behavior')}
                 </div>
@@ -1348,19 +1401,7 @@
             </div>
         {/if}
 
-        <section class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-red-100 dark:border-red-900 overflow-hidden">
-            <div class="px-4 md:px-6 py-3 border-b border-red-50 dark:border-red-900 font-bold text-slate-700 dark:text-slate-200">{$_('settings.management')}</div>
-            <div class="p-4 md:p-6">
-                <button on:click={clearData} disabled={clearingData}
-                    class="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition disabled:opacity-50">
-                    <i class="ph ph-trash text-lg"></i> {clearingData ? $_('common.loading') : $_('settings.danger_zone')}
-                </button>
-            </div>
-        </section>
-
-        <VaultProtectionSettings />
-
-        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
+        <div id="settings-about" class="scroll-mt-16 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-100 dark:border-slate-700 overflow-hidden">
             <div class="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                 <i class="ph ph-info text-lg"></i> {$_('settings.about')}
             </div>

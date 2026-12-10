@@ -34,8 +34,10 @@
         probeAiCapabilities,
         stopStreaming,
     } from "../stores/ai.js";
-    import { showConfirm, showToast } from "../stores/modal.js";
+    import { showConfirm, showToast, showAlert } from "../stores/modal.js";
+    import { settingsStore } from '../stores/settings.js';
     import { taskStore } from "../stores/tasks.js";
+    import { teamsStore } from '../stores/teams.js';
     import {
         popNavigation,
         getNavigationDepth,
@@ -233,6 +235,7 @@
     }
 
     let lightboxUrl = null;
+    let applyingTeamActionIndex = null;
     let isDraggingFiles = false;
     let fileDragDepth = 0;
 
@@ -1006,6 +1009,60 @@
             type: "text",
             content: get(_)("ai_panel.subtask_completed_msg", { values: { title: msg.task.title } }),
         });
+    }
+
+    async function handleTeamActionConfirm(msg, index) {
+        const isCurrent = captureApproval(index);
+        if (!isCurrent() || applyingTeamActionIndex === index) return;
+        applyingTeamActionIndex = index;
+        const { action, teamId, payload } = msg.teamAction;
+        try {
+            await teamsStore.initialize();
+            if (get(teamsStore).user?.id !== msg.teamAction.userId || get(teamsStore).server !== msg.teamAction.server) throw new Error(get(_)('teams.ai_actor_changed'));
+            if (teamId) await teamsStore.setActiveTeam(teamId);
+            if (!isCurrent() || !get(settingsStore).enableTeams || get(teamsStore).user?.id !== msg.teamAction.userId ||
+                get(teamsStore).server !== msg.teamAction.server || (teamId && get(teamsStore).activeTeamId !== teamId)) return;
+            let result;
+            switch (action) {
+                case 'create_team': result = await teamsStore.createTeam(payload.name, payload.displayName); break;
+                case 'redeem_invite': result = await teamsStore.redeemInvite(payload.inviteCode, payload.displayName); break;
+                case 'rename_team': result = await teamsStore.renameTeam(teamId, payload.name); break;
+                case 'delete_team': result = await teamsStore.deleteTeam(teamId); break;
+                case 'create_invite': result = await teamsStore.createInvite(teamId, payload.inviteeDisplayName, payload.inviteeEmail); break;
+                case 'revoke_invite': result = await teamsStore.revokeInvite(payload.inviteId); break;
+                case 'create_task': result = await teamsStore.createTask(teamId, payload); break;
+                case 'update_task': result = await teamsStore.updateTask({ id: payload.taskId, version: payload.version, changes: payload.changes }); break;
+                case 'delete_task': result = await teamsStore.deleteTask({ id: payload.taskId, version: payload.version }); break;
+                case 'claim_task': result = await teamsStore.claimTask(payload.taskId); break;
+                case 'assign_task': result = await teamsStore.assignTask(payload.taskId, payload.assigneeId); break;
+                case 'request_transfer': result = await teamsStore.requestTransfer(payload.taskId, payload.assigneeId); break;
+                case 'respond_transfer': result = await teamsStore.respondTransfer(payload.transferId, payload.accept); break;
+                case 'cancel_transfer': result = await teamsStore.cancelTransfer(payload.transferId); break;
+                case 'add_comment': result = await teamsStore.addComment(payload.taskId, payload.comment); break;
+                case 'remove_member': result = await teamsStore.removeMember(teamId, payload.memberId); break;
+                case 'transfer_leadership': result = await teamsStore.transferLeadership(teamId, payload.memberId); break;
+                case 'leave_team': result = await teamsStore.leaveTeam(teamId); break;
+                default: throw new Error(get(_)('teams.ai_action_unknown'));
+            }
+            if (!isCurrent()) return;
+            const applied = get(_)('teams.ai_applied', { values: { action: get(_)('teams.ai_' + action) } });
+            const inviteCode = result?.code || result?.[0]?.code;
+            replaceChatMessage(index, {
+                role: 'assistant',
+                type: 'text',
+                applied: true,
+                content: applied
+            });
+            if (inviteCode) await showAlert({ title: get(_)('teams.invite_code'), message: `${get(_)('teams.invite_once')}\n${inviteCode}` });
+        } catch (error) {
+            if (isCurrent()) replaceChatMessage(index, {
+                role: 'assistant',
+                type: 'text',
+                content: get(_)('teams.ai_apply_failed', { values: { error: String(error?.message || error) } })
+            });
+        } finally {
+            applyingTeamActionIndex = null;
+        }
     }
 
     function handleViewportResize() {
@@ -1994,6 +2051,25 @@
                                                 {$_("ai_chat.no_results")}
                                             </div>
                                         {/if}
+                                    </div>
+                                </div>
+                            {:else if msg.type === "team_action_confirm"}
+                                <div class="p-2.5 md:p-3 rounded-2xl text-sm shadow-sm bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800 text-slate-700 dark:text-slate-200 rounded-tl-none">
+                                    <div class="flex items-center gap-2 text-xs font-bold text-cyan-800 dark:text-cyan-300">
+                                        <i class="ph ph-users-three"></i>{msg.message}
+                                    </div>
+                                    {#if msg.detail}
+                                        <div class="mt-2 rounded-lg bg-white/80 p-2 text-xs text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">{msg.detail}</div>
+                                    {/if}
+                                    <div class="mt-3 flex gap-2">
+                                        <button on:click={() => handleTeamActionConfirm(msg, index)} disabled={applyingTeamActionIndex === index}
+                                            class="flex-1 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold text-white transition hover:bg-cyan-800 disabled:opacity-50">
+                                            {applyingTeamActionIndex === index ? $_('common.loading') : $_('common.confirm')}
+                                        </button>
+                                        <button on:click={() => removeChatMessage(index)} disabled={applyingTeamActionIndex === index}
+                                            class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-500 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                            {$_('common.cancel')}
+                                        </button>
                                     </div>
                                 </div>
                             {:else if msg.type === "subtask_confirm"}

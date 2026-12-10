@@ -2,7 +2,13 @@ import { getLocalDatabaseKeys, replaceLocalDatabaseKeys } from './local-db.js';
 
 const BACKUP_FORMAT = 'workplan-secure-backup';
 const BACKUP_DATA_FORMAT = 'workplan-backup-data';
-const BACKUP_VERSION = 1;
+const BACKUP_VERSION = 2;
+const LEGACY_BACKUP_VERSION = 1;
+const LEGACY_BACKUP_ITERATIONS = 210000;
+const CURRENT_BACKUP_ITERATIONS = 600000;
+const CURRENT_APPLICATION_SECRET = 'WorkPlan::LocalVault::Backup::v2';
+const CURRENT_CRYPTO_PROFILE = 'pbkdf2-sha256-aes-256-gcm-v2';
+const CURRENT_BACKUP_AAD = 'WorkPlan::LocalVault::Backup::v2::PBKDF2-SHA256::AES-256-GCM';
 const BACKUP_PREFIX = 'workplan_';
 const LEGACY_BACKUP_PREFIX = 'planpro_';
 const EXCLUDED_KEYS = new Set(['workplan_passwords_session', 'workplan_login_tip_index']);
@@ -26,10 +32,10 @@ function base64ToBytes(value) {
     return bytes;
 }
 
-async function deriveBackupKey(password, salt, iterations) {
+async function deriveBackupKey(password, salt, iterations, applicationSecret = APPLICATION_SECRET) {
     const material = await crypto.subtle.importKey(
         'raw',
-        new TextEncoder().encode(`${APPLICATION_SECRET}\u0000${password}`),
+        new TextEncoder().encode(`${applicationSecret}\u0000${password}`),
         'PBKDF2',
         false,
         ['deriveKey']
@@ -92,16 +98,17 @@ export async function createEncryptedBackup(payload, password) {
     if (!password || String(password).length < 8) throw new Error('备份主密码至少需要 8 位');
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const iterations = 210000;
-    const key = await deriveBackupKey(String(password), salt, iterations);
+    const iterations = CURRENT_BACKUP_ITERATIONS;
+    const key = await deriveBackupKey(String(password), salt, iterations, CURRENT_APPLICATION_SECRET);
     const ciphertext = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv },
+        { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(CURRENT_BACKUP_AAD) },
         key,
         new TextEncoder().encode(JSON.stringify(payload))
     );
     return {
         format: BACKUP_FORMAT,
         version: BACKUP_VERSION,
+        cryptoProfile: CURRENT_CRYPTO_PROFILE,
         app: 'WorkPlan Cloud',
         createdAt: new Date().toISOString(),
         kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations, salt: bytesToBase64(salt) },
@@ -118,12 +125,26 @@ export async function openEncryptedBackup(packageValue, password) {
     if (!isEncryptedBackup(packageValue)) throw new Error('不是 WorkPlan 加密备份包');
     if (Number(packageValue.version) > BACKUP_VERSION) throw new Error('备份包版本过高，请升级应用');
     try {
+        const version = packageValue.version === undefined ? LEGACY_BACKUP_VERSION : Number(packageValue.version);
+        if (!Number.isInteger(version) || version < LEGACY_BACKUP_VERSION || version > BACKUP_VERSION) throw new Error('Unsupported backup version');
+        const legacy = version === LEGACY_BACKUP_VERSION;
+        const profile = packageValue.cryptoProfile || (legacy ? 'pbkdf2-sha256-aes-256-gcm-v1' : '');
+        if (legacy ? profile !== 'pbkdf2-sha256-aes-256-gcm-v1' : profile !== CURRENT_CRYPTO_PROFILE) {
+            throw new Error('Unsupported cryptographic profile');
+        }
+        if (packageValue.kdf?.name !== 'PBKDF2' || packageValue.kdf?.hash !== 'SHA-256'
+            || packageValue.cipher?.name !== 'AES-GCM') throw new Error('Unsupported backup algorithms');
         const salt = base64ToBytes(packageValue.kdf?.salt || '');
         const iv = base64ToBytes(packageValue.cipher?.iv || '');
-        const iterations = Number(packageValue.kdf?.iterations) || 210000;
-        const key = await deriveBackupKey(String(password || ''), salt, iterations);
+        const iterations = Number(packageValue.kdf?.iterations);
+        const minIterations = legacy ? LEGACY_BACKUP_ITERATIONS : CURRENT_BACKUP_ITERATIONS;
+        if (salt.length !== 16 || iv.length !== 12 || !Number.isInteger(iterations)
+            || iterations < minIterations || iterations > 2_000_000) throw new Error('Invalid backup parameters');
+        const key = await deriveBackupKey(String(password || ''), salt, iterations, legacy ? APPLICATION_SECRET : CURRENT_APPLICATION_SECRET);
         const plaintext = await crypto.subtle.decrypt(
-            { name: 'AES-GCM', iv },
+            legacy
+                ? { name: 'AES-GCM', iv }
+                : { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(CURRENT_BACKUP_AAD) },
             key,
             base64ToBytes(packageValue.payload || '')
         );

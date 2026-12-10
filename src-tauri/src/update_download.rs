@@ -229,8 +229,8 @@ fn manifest_digest(manifest: &str, name: &str) -> Result<String, String> {
 // Public release downloads remain usable when GitHub's anonymous API quota is
 // exhausted. The checksum still comes from this repository's HTTPS release,
 // never a user-supplied URL, API token or unverified alternate mirror.
-pub async fn fetch_public_release(requested: Option<&str>) -> Result<Value, String> {
-    let client = reqwest::Client::builder()
+fn public_release_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -241,7 +241,11 @@ pub async fn fetch_public_release(requested: Option<&str>) -> Result<Value, Stri
             }
         }))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+pub async fn fetch_public_release(requested: Option<&str>) -> Result<Value, String> {
+    let client = public_release_client()?;
     let response = client
         .head("https://github.com/MakotoArai-CN/WorkPlan-with-AI/releases/latest")
         .header("User-Agent", "WorkPlan")
@@ -260,6 +264,10 @@ pub async fn fetch_public_release(requested: Option<&str>) -> Result<Value, Stri
             json!({"tag_name":format!("v{version}"),"draft":false,"prerelease":false,"assets":[]}),
         );
     };
+    fetch_public_asset(&client, &version, &name).await
+}
+
+async fn fetch_public_asset(client: &reqwest::Client, version: &str, name: &str) -> Result<Value, String> {
     let base =
         format!("https://github.com/MakotoArai-CN/WorkPlan-with-AI/releases/download/v{version}");
     let mut response = client
@@ -284,7 +292,7 @@ pub async fn fetch_public_release(requested: Option<&str>) -> Result<Value, Stri
     }
     let hash = manifest_digest(
         std::str::from_utf8(&bytes).map_err(|_| "Invalid checksum manifest")?,
-        &name,
+        name,
     )?;
     let package_url = format!("{base}/{name}");
     // Mirrors supply transport only. The hash above must have been obtained
@@ -731,12 +739,53 @@ pub async fn download_update(
     )
 }
 
+#[cfg(target_os = "windows")]
+async fn fetch_original_msi(
+    directory: &std::path::Path,
+    missing: &crate::windows_update::MissingMsiCache,
+) -> Result<crate::windows_update::VerifiedMsiSource, String> {
+    use crate::windows_update::VerifiedMsiSource;
+    let version = &missing.version;
+    let arch = windows_arch().ok_or("Unsupported MSI architecture")?;
+    let name = format!("WorkPlan_{version}_{arch}_en-US.msi");
+    let asset = match crate::updates::fetch_api_release(Some(version)).await
+        .and_then(|release| select_named_asset(&release, version, &name)) {
+        Ok(asset) => asset,
+        Err(_) => {
+            let release = fetch_public_asset(&public_release_client()?, version, &name).await
+                .map_err(|error| format!("Cannot find the verified original WorkPlan {version} MSI: {error}"))?;
+            select_named_asset(&release, version, &name)?
+        }
+    };
+    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|error| error.to_string())?;
+    let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let directory = directory.join(format!("msi-recovery-{nonce}"));
+    fs::create_dir(&directory).map_err(|error| error.to_string())?;
+    let source = VerifiedMsiSource { path: directory.join(&asset.name), size: asset.size, digest: asset.digest.clone() };
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&source.path)
+        .map_err(|error| error.to_string())?;
+    let client = public_release_client()?;
+    let response = client.get(&asset.url).header("User-Agent", "WorkPlan")
+        .header("Accept-Encoding", "identity").timeout(Duration::from_secs(120)).send().await
+        .map_err(|_| "Unable to download the original WorkPlan MSI")?;
+    if !response.status().is_success() || !allowed_url(response.url()) {
+        return Err(format!("Original WorkPlan MSI download failed ({})", response.status()));
+    }
+    receive_package(response, &mut file, &asset, &AtomicBool::new(false), |_| {}).await?;
+    Ok(source)
+}
+
 #[tauri::command]
 pub async fn open_downloaded_update(
     app: tauri::AppHandle,
     id: String,
     manual: Option<bool>,
+    repair_msi_cache: Option<bool>,
 ) -> Result<Value, String> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = repair_msi_cache;
     if INSTALLING.swap(true, Ordering::SeqCst) {
         return Err("An update is already being installed".into());
     }
@@ -754,6 +803,18 @@ pub async fn open_downloaded_update(
         .filter(|item| item.id == id)
         .cloned()
         .ok_or("No verified download for this request")?;
+    #[cfg(target_os = "windows")]
+    let msi_recovery = if manual != Some(true) && record.asset.name.ends_with(".msi") {
+        let installation = crate::update_install::detect();
+        if let Some(missing) = crate::windows_update::missing_msi_cache(&installation)? {
+            if repair_msi_cache != Some(true) {
+                return Ok(json!({"msi_cache_missing":true,"installed_version":missing.version}));
+            }
+            let directory = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("updates");
+            let source = fetch_original_msi(&directory, &missing).await?;
+            Some((missing, source))
+        } else { None }
+    } else { None };
     tauri::async_runtime::spawn_blocking(move || {
             let _guard = guard;
             verify_file(&record.path, &record.asset)?;
@@ -779,7 +840,14 @@ pub async fn open_downloaded_update(
                 {
                     let directory = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
                     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-                    let (result,acknowledgement) = crate::windows_update::start(&installation, &record.path, record.asset.size, &record.asset.digest, &record.id, &record.version, &directory)?;
+                    let recovery = match (crate::windows_update::missing_msi_cache(&installation)?, msi_recovery) {
+                        (Some(current), Some((expected, source))) if current == expected => {
+                            Some(crate::windows_update::verify_and_lock_source(source, &current)?)
+                        }
+                        (Some(_), _) => return Err("Windows Installer state changed; check for updates again".into()),
+                        (None, _) => None,
+                    };
+                    let (result,acknowledgement) = crate::windows_update::start(&installation, &record.path, record.asset.size, &record.asset.digest, &record.id, &record.version, &directory, recovery)?;
                     if result["exit_required"] == true { *HANDOFF.lock().map_err(|e| e.to_string())? = Some((record.id, false, Some(acknowledgement))); }
                     return Ok(result);
                 }
@@ -929,12 +997,7 @@ fn recover_windows_package(directory: &std::path::Path, receipt: &Value) -> Opti
     if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        "x86" => "x86",
-        _ => return None,
-    };
+    let arch = windows_arch()?;
     if name != format!("WorkPlan_{version}_{arch}-setup.exe")
         && name != format!("WorkPlan_{version}_{arch}_en-US.msi")
     {
@@ -943,6 +1006,16 @@ fn recover_windows_package(directory: &std::path::Path, receipt: &Value) -> Opti
     let mut plan = crate::update_install::plan(&crate::update_install::detect(), name, &path);
     plan.automatic = false;
     Some(json!({"name":name,"saved_path":path.to_string_lossy(),"installation":plan}))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_arch() -> Option<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Some("x64"),
+        "aarch64" => Some("arm64"),
+        "x86" => Some("x86"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,10 @@ const LEGACY_APP_DB_SECRET: &[u8] = b"WorkPlan::LocalDatabase::sled::AES-GCM::v1
 static DB: OnceLock<sled::Db> = OnceLock::new();
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static HIDDEN: OnceLock<()> = OnceLock::new();
+
+pub(crate) fn is_local_backup_bytes(bytes: &[u8]) -> bool {
+    bytes.starts_with(PORTABLE_MAGIC) || bytes.starts_with(MAGIC) || bytes.starts_with(LEGACY_MAGIC)
+}
 #[cfg(test)]
 static TEST_ROOT: OnceLock<PathBuf> = OnceLock::new();
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -673,13 +677,26 @@ fn local_db_backup_impl(destination: String, passphrase: String) -> Result<Strin
 }
 
 #[tauri::command]
-pub async fn local_db_restore(app: tauri::AppHandle, passphrase: Option<String>, allow_key_recovery: Option<bool>) -> Result<String, String> {
+pub async fn local_db_restore(app: tauri::AppHandle, source: Option<String>, passphrase: Option<String>, allow_key_recovery: Option<bool>) -> Result<String, String> {
+    let passphrase = passphrase.unwrap_or_default();
+    let allow_key_recovery = allow_key_recovery.unwrap_or(false);
+    if let Some(source) = source.filter(|value| !value.trim().is_empty()) {
+        let authorized_source = crate::is_opened_backup_granted(&source)?;
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            local_db_restore_impl(authorized_source.clone(), passphrase, allow_key_recovery)
+                .map(|content| (content, authorized_source))
+        }).await.map_err(|e| e.to_string())?;
+        if let Ok((_, path)) = &result {
+            crate::revoke_opened_backup_grant(path);
+        }
+        return result.map(|(content, _)| content);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let Some(selected) = app.dialog().file().add_filter("WorkPlan Database", &["wpb", "json"]).blocking_pick_file() else {
             return Err("CANCELLED:Restore canceled".into());
         };
         let FilePath::Path(source) = selected else { return Err("Use the application backup screen for document-provider imports".into()); };
-        local_db_restore_impl(source.to_string_lossy().into_owned(), passphrase.unwrap_or_default(), allow_key_recovery.unwrap_or(false))
+        local_db_restore_impl(source.to_string_lossy().into_owned(), passphrase, allow_key_recovery)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -769,6 +786,15 @@ pub fn local_db_open_folder() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_backup_magic_dispatch_is_explicit_and_distinguishes_unknown_data() {
+        assert!(is_local_backup_bytes(b"WPBP2"));
+        assert!(is_local_backup_bytes(b"WPDB2"));
+        assert!(is_local_backup_bytes(b"WPDB1"));
+        assert!(!is_local_backup_bytes(b"WPBXX"));
+        assert!(!is_local_backup_bytes(b"{"));
+    }
 
     #[test]
     fn structured_and_legacy_ipc_snapshots_share_validation_and_storage_format() {

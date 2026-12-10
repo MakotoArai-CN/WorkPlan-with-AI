@@ -2,21 +2,22 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Deterministic vector-style artwork encoded as 24-bit BMP for NSIS.
+// Deterministic vector-style installer artwork encoded as 24-bit BMP.
 // The installer itself keeps native controls, accessibility and language text.
-export function installerBitmap(width, height, sidebar = false) {
+export function installerBitmap(width, height, sidebar = false, { artWidth = width, centerX = sidebar ? 82 : 111 } = {}) {
     const scale = 3, stride = Math.ceil(width * 3 / 4) * 4;
     const bitmap = Buffer.alloc(54 + stride * height);
     bitmap.write('BM'); bitmap.writeUInt32LE(bitmap.length, 2); bitmap.writeUInt32LE(54, 10);
     bitmap.writeUInt32LE(40, 14); bitmap.writeInt32LE(width, 18); bitmap.writeInt32LE(height, 22);
     bitmap.writeUInt16LE(1, 26); bitmap.writeUInt16LE(24, 28); bitmap.writeUInt32LE(stride * height, 34);
-    const centerX = sidebar ? 82 : 111, centerY = sidebar ? 87 : 28, size = sidebar ? 68 : 37;
+    const centerY = sidebar ? 87 : 28, size = sidebar ? 68 : 37;
     const line = (x, y, ax, ay, bx, by, thickness) => {
         const dot = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
         return Math.hypot(x - ax - dot * (bx - ax), y - ay - dot * (by - ay)) < thickness;
     };
     function pixel(x, y) {
-        const glow = Math.max(0, 1 - Math.hypot((x - width * .7) / width, (y - height * .18) / height));
+        if (x >= artWidth) return [255, 255, 255];
+        const glow = Math.max(0, 1 - Math.hypot((x - artWidth * .7) / artWidth, (y - height * .18) / height));
         let rgb = sidebar ? [250, 247 - glow * 15, 250 - glow * 6] : [255, 255, 255];
         if (sidebar && (Math.hypot(x - 160, y - 288) < 76 || Math.hypot(x + 50, y - 286) < 102)) rgb = [247, 225, 235];
         const dx = Math.abs(x - centerX) - size / 2 + size * .28;
@@ -44,8 +45,13 @@ export function installerBitmap(width, height, sidebar = false) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     const destination = resolve('src-tauri/installer-art'); mkdirSync(destination, { recursive: true });
-    for (const [name, width, height, sidebar] of [['header.bmp', 150, 57, false], ['sidebar.bmp', 164, 314, true]]) {
+    for (const [name, width, height, sidebar, layout] of [
+        ['header.bmp', 150, 57, false],
+        ['sidebar.bmp', 164, 314, true],
+        ['wix-banner.bmp', 493, 58, false, { centerX: 454 }],
+        ['wix-dialog.bmp', 493, 312, true, { artWidth: 164 }]
+    ]) {
         const path = resolve(destination, name); mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, installerBitmap(width, height, sidebar));
+        writeFileSync(path, installerBitmap(width, height, sidebar, layout));
     }
 }

@@ -27,6 +27,7 @@
     import CryptoJS from "crypto-js";
     import { _ } from 'svelte-i18n';
     import { get as getI18n } from 'svelte/store';
+    import PasswordImportReview from './PasswordImportReview.svelte';
 
     let masterPassword = "";
     let confirmPassword = "";
@@ -110,6 +111,9 @@
     let importProgress = 0;
     let importTotal = 0;
     let showImportProgress = false;
+    let importReview;
+    let encryptedImportContext;
+    let canUndoImport = false;
     let displayCount = 50;
     let searchTimer;
     let deferredQuery = "";
@@ -935,16 +939,17 @@ async function handleChangeMasterPassword() {
     async function handleImportFile(event) {
         const t = getI18n(_);
         const file = event.target.files?.[0];
-        if (!file) return;
+        if (!file || !importReview || !$isPasswordsUnlocked) return;
+        const isCurrent = importReview.captureContext();
         isImporting = true;
         const fileName = file.name.toLowerCase();
         try {
             if (fileName.endsWith(".xlsx") || fileName.endsWith(".xls")) {
-                await importFromExcel(file);
+                await importFromExcel(file, isCurrent);
             } else if (fileName.endsWith(".csv")) {
-                await importFromCSV(file);
+                await importFromCSV(file, isCurrent);
             } else if (fileName.endsWith(".json")) {
-                await importFromJSON(file);
+                await importFromJSON(file, isCurrent);
             } else {
                 showToast({
                     message: t('passwords.unsupported_format'),
@@ -959,7 +964,7 @@ async function handleChangeMasterPassword() {
         }
     }
 
-    async function importFromExcel(file) {
+    async function importFromExcel(file, isCurrent) {
         const t = getI18n(_);
         const ExcelJS = await import("exceljs");
         const workbook = new ExcelJS.Workbook();
@@ -997,10 +1002,10 @@ async function handleChangeMasterPassword() {
             }
         });
 
-        await processImportedDataAsync(jsonData);
+        if (isCurrent()) await processImportedDataAsync(jsonData);
     }
 
-    async function importFromCSV(file) {
+    async function importFromCSV(file, isCurrent) {
         const t = getI18n(_);
         const text = (await file.text()).replace(/^\uFEFF/, "");
         const rows = parseCSV(text);
@@ -1018,7 +1023,7 @@ async function handleChangeMasterPassword() {
             });
             if (Object.keys(row).length > 0) data.push(row);
         }
-        await processImportedDataAsync(data);
+        if (isCurrent()) await processImportedDataAsync(data);
     }
 
     // RFC 4180-ish parser: handles quoted commas, escaped quotes, CRLF and
@@ -1064,12 +1069,14 @@ async function handleChangeMasterPassword() {
         return rows;
     }
 
-    async function importFromJSON(file) {
+    async function importFromJSON(file, isCurrent) {
         const t = getI18n(_);
         const text = await file.text();
+        if (!isCurrent()) return;
         try {
             const json = JSON.parse(text);
             if (json.encrypted) {
+                encryptedImportContext = isCurrent;
                 importData = json;
                 importAttempts = 0;
                 importPasswordInput = "";
@@ -1090,6 +1097,7 @@ async function handleChangeMasterPassword() {
     function verifyImportPassword() {
         const t = getI18n(_);
         if (!importPasswordInput || !importData) return;
+        if (!encryptedImportContext?.()) return cancelImportPassword();
         try {
             const decrypted = CryptoJS.AES.decrypt(
                 importData.data,
@@ -1099,6 +1107,7 @@ async function handleChangeMasterPassword() {
                 throw new Error(t('passwords.decrypt_failed'));
             }
             const data = JSON.parse(decrypted);
+            encryptedImportContext = null;
             showImportPasswordModal = false;
             importData = null;
             importPasswordInput = "";
@@ -1125,13 +1134,38 @@ async function handleChangeMasterPassword() {
     }
 
     function cancelImportPassword() {
+        encryptedImportContext = null;
         showImportPasswordModal = false;
         importData = null;
         importPasswordInput = "";
         importAttempts = 0;
     }
 
-    async function processImportedDataAsync(data) {
+    // Incremental import: classify against decrypted local entries, ask only
+    // when something actually differs, then apply in one encrypted write.
+    async function processImportedDataAsync(data, source = 'file') {
+        if (!Array.isArray(data)) {
+            showToast({ message: getI18n(_)('passwords.json_invalid'), type: 'error' });
+            return;
+        }
+        const result = await importReview?.start(data, source);
+        if (result?.added || result?.updated) {
+            decryptedCache = {};
+            canUndoImport = true;
+        }
+    }
+
+    function undoImport() {
+        const t = getI18n(_);
+        if (passwordsStore.undoLastImport()) {
+            decryptedCache = {};
+            showToast({ message: t('passwords.import_undone'), type: "info" });
+        }
+        canUndoImport = false;
+    }
+
+    // Pre-0.5.31 path, kept unused for one release as a reference/rollback.
+    async function processImportedDataLegacy(data) {
         const t = getI18n(_);
         if (!Array.isArray(data) || data.length === 0) {
             showToast({ message: t('passwords.no_import_data'), type: "warning" });
@@ -1829,6 +1863,16 @@ async function handleChangeMasterPassword() {
             </div>
 </AnimatedModal>
 
+
+<PasswordImportReview bind:this={importReview} />
+
+{#if canUndoImport && !showImportProgress}
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-slate-800 text-white text-sm px-4 py-2 rounded-lg shadow-lg">
+        <span>{$_('passwords.import_undo_hint')}</span>
+        <button class="font-bold text-purple-300 hover:text-purple-200" on:click={undoImport}>{$_('passwords.import_undo')}</button>
+        <button class="text-slate-400 hover:text-white" on:click={() => (canUndoImport = false)} aria-label="close"><i class="ph ph-x"></i></button>
+    </div>
+{/if}
 
 <AnimatedModal show={showExportModal} onClose={() => (showExportModal = false)} zIndex={50} panelClass="max-w-md password-panel p-5 md:p-6 max-h-[92vh] overflow-y-auto">
 

@@ -29,7 +29,7 @@ This is an actively developed, pre-1.0 personal project. Back up important data 
 
 WorkPlan with AI 是一个跨平台的任务管理和计划制定工具，支持 Windows、macOS、Linux 和 Android。通过接入大语言模型，可以根据简单的文字描述自动生成任务清单、拆分子步骤、搜索网页资料，也可以读写本地文件辅助日常工作。本项目受到 [AsheQSQ/WorkPlan](https://github.com/AsheQSQ/WorkPlan) 的启发，在其基础上从 Web 应用重构为基于 Tauri 2 的原生桌面/移动端应用。
 
-> 个人项目，不做过度的 UI 打磨，也暂不考虑团队协作功能。
+> 个人项目，不做过度的 UI 打磨。
 > 1.0.0 正式版还没有发布，项目还在快速迭代升级中，不保证版本升级后的兼容性，版本升级前注意备份重要数据。
 > 在V0.2.7版本为相对稳定的版本，0.3.*开始，由于开始新的探索，可能存在一些bug（包括原有功能）。
 
@@ -109,6 +109,12 @@ bun run tauri build
 
 > Windows 下如果项目路径包含中文等非 ASCII 字符，Android NDK 链接阶段可能失败，请将项目放到纯英文路径。
 
+### Windows MSI 更新恢复
+
+通过应用内更新时，如果 Windows Installer 丢失了当前版本的安装缓存，WorkPlan 会先询问是否恢复。确认后，WorkPlan 从官方发行记录取回旧 MSI，核对 SHA-256、产品码和包码，再让 Windows Installer 重新缓存。只有恢复成功才继续升级；取消、找不到原包或校验失败时不会继续安装。
+
+该流程需要从已支持此功能的 WorkPlan 中发起。直接运行 MSI 时仍使用 Windows Installer 自带流程。如果应用启动不了或原包已无法取得，请保留用户数据并参考[微软官方排查指引](https://support.microsoft.com/zh-cn/topic/cca7d1b6-65a9-3d98-426b-e9f927e1eb4d)，不要从别的电脑复制 Windows Installer 缓存。
+
 ### Arch Linux
 
 AppImage 内置了 Ubuntu 构建环境的 GTK/WebKit 运行库，在 Arch 上可能因系统库版本冲突直接崩溃。每次正式发布会自动构建并验证 Arch x86_64 安装包，优先下载 Release 中的 `.pkg.tar.zst`：
@@ -170,6 +176,18 @@ AI 聊天的「检测能力」现在会保留每一项失败原因（悬停能�
 ### Access Key
 
 首次使用需要输入 Access Key 用于云端数据隔离，可以输入任意字符串，也可以使用随机生成。建议设置得复杂一些。
+
+### 团队协作
+
+团队入口默认关闭，可在“系统设置 → 任务与协作”单独启用。团队身份由 Supabase Auth 验证；个人 Access Key 和显示名称都不授予团队权限。
+
+部署需要 Supabase 邮箱/密码登录并启用邮箱验证。应用中配置 Supabase URL 和公开 anon key，禁止使用 `service_role` 密钥；数据库所有者随后在 SQL Editor 执行 [`docs/sql/team_collaboration.sql`](docs/sql/team_collaboration.sql)。成员通过一次性邀请加入，邀请可过期或撤销；团队操作由 RLS 和权限校验过的 RPC 执行。团队功能需要在线 Supabase Auth，会刷新组内进度并拒绝过期版本写入；个人任务仍保存在本地。
+
+团队任务、评论和进度目前以普通 PostgreSQL 数据保存，不是端到端加密；不要在共享内容中放密码或其他机密。AI 团队工具需要同时启用团队协作和 AI 工具，建议操作仍需确认并受服务端权限检查；任务转交必须由接收人同意。
+
+### 加密与后量子评估
+
+可移植加密备份保留 v1 只读兼容；新导出使用版本化 v2 配置（PBKDF2-HMAC-SHA-256，600,000 次迭代和 AES-256-GCM），并认证格式及算法配置。未知版本或算法会被拒绝，不会静默改解释旧备份。当前格式不是后量子加密，也不宣称具备后量子保护；对称密钥安全不消除弱密码的离线猜测风险。未来若引入后量子 KEM/签名，必须先验证跨平台实现、密钥轮换、恢复和旧备份兼容，避免用户无法恢复数据。
 
 ### AI 配置
 

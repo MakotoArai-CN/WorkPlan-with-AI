@@ -46,8 +46,8 @@
 
     <button on:click={() => switchView('more')}
         class="flex-1 flex flex-col items-center justify-center h-full gap-0.5 py-2"
-        class:text-slate-600={$currentView === 'more' || $currentView === 'aichat' || $currentView === 'passwords' || $currentView === 'statistics' || $currentView === 'settings'}
-        class:text-slate-400={$currentView !== 'more' && $currentView !== 'aichat' && $currentView !== 'passwords' && $currentView !== 'statistics' && $currentView !== 'settings'}>
+        class:text-slate-600={$currentView === 'more' || $currentView === 'aichat' || $currentView === 'passwords' || $currentView === 'statistics' || $currentView === 'settings' || $currentView === 'teams'}
+        class:text-slate-400={$currentView !== 'more' && $currentView !== 'aichat' && $currentView !== 'passwords' && $currentView !== 'statistics' && $currentView !== 'settings' && $currentView !== 'teams'}>
         <i class="ph ph-dots-three text-2xl"></i>
         <span class="text-[10px] font-semibold">{$_('nav.more')}</span>
     </button>

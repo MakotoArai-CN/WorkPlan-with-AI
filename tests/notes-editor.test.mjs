@@ -90,12 +90,17 @@ describe('editor integration guards', () => {
         expect(notes).toContain("localStorage.getItem('workplan_notes_ai_autocomplete') === 'true'");
         expect(notes).toContain('!aiAutocompleteEnabled || editorComposing || !editMode || $activeNote?.aiLocked');
         expect(notes).toContain('signal: request.signal');
-        expect(notes).toContain("document.execCommand('insertText', false, aiSuggestion)");
+        expect(notes).toContain("document.execCommand('insertText', false, suggestion)");
         expect(notes).not.toContain('insertValue(aiSuggestion)');
+        expect(notes).toContain('document.addEventListener("keydown", handleKeydown, true)');
+        expect(notes).toContain('e.stopImmediatePropagation()');
+        expect(notes).toContain("view.state.tr.insertText(suggestion, from, to)");
     });
 
     test('table conversion does not replace the entire document or search for the first duplicate', () => {
-        const tableHandler = notes.slice(notes.indexOf("if (e.key === 'Enter'"), notes.indexOf("if (e.key === 'Tab'"));
+        const keydownStart = notes.indexOf("if (e.key === 'Enter'");
+        const keydownEnd = notes.indexOf('            after: () => {', keydownStart);
+        const tableHandler = notes.slice(keydownStart, keydownEnd);
         expect(tableHandler).toContain('range.selectNode(block)');
         expect(tableHandler).toContain('instance.updateValue(html)');
         expect(tableHandler).not.toContain('.findIndex(');
